@@ -39,7 +39,7 @@ internal sealed class GameWindow : Form
 
     public GameWindow()
     {
-        Text = "沉钟之下    ·    Bellfall P1";
+        Text = "沉钟之下    ·    Bellfall 0.4";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
         var area = Screen.PrimaryScreen!.WorkingArea;
@@ -135,7 +135,12 @@ internal sealed class GameWindow : Form
     protected override void OnMouseCaptureChanged(EventArgs e)
     {
         base.OnMouseCaptureChanged(e);
-        if (!Capture && (game.Release(Keys.LButton) | game.Release(Keys.RButton))) Invalidate();
+        if (!Capture)
+        {
+            bool left=game.Release(Keys.LButton);
+            bool right=game.Release(Keys.RButton);
+            if(left || right) Invalidate();
+        }
     }
 
     protected override void OnPaint(PaintEventArgs e)

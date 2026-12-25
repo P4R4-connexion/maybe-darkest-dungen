@@ -60,7 +60,13 @@ internal sealed partial class Storybook
         float position=RoadPosition;
         int offset=(int)(position*125)%1620;
         g.DrawImageUnscaled(art["hall"],-offset,-249);
-        if(offset>180) g.DrawImageUnscaled(art["hall"],1620-offset,-249);
+        if(offset>180)
+        {
+            int seam=1620-offset;
+            g.DrawImageUnscaled(art["hall"],seam,-249);
+            Stripe(seam-45,0,45,390,C(0x14111e,0),C(0x14111e,240),true);
+            Stripe(seam,0,45,390,C(0x14111e,240),C(0x14111e,0),true);
+        }
         Stripe(0,0,1440,160,C(0x12121e,244),C(0x12121e,0));
         Stripe(0,368,1440,124,C(0x14111e,0),C(0x14111e,246));
         var goal=Expedition.Rooms[Run.Destination];
@@ -71,7 +77,7 @@ internal sealed partial class Storybook
         Text(goal.Title,1254,39,25,Pale,true,false,Kai);
         Text(goal.Category,1255,72,16,Quiet,true);
         Frame(new(519,21,402,58),Ink,Gold);
-        Mid($"走廊   {Run.Step} / {Run.Steps} 格     ·     已走 {Run.TravelTurns} 回合",720,49,20,Cream,true);
+        Mid($"走廊   {Run.Step} / {Run.Steps} 格     ·     探索 {Run.TravelTurns} 回合",720,49,20,Cream,true);
 
         // Objects, flagstones and the wall scroll at different depths.
         for(int i=0;i<=Run.Steps;i++)
@@ -113,15 +119,22 @@ internal sealed partial class Storybook
             float lift=walking==0?0:6*MathF.Pow(MathF.Sin(phase*MathF.Tau),2);
             Sprite(u,x,396,162,197,lift,pose);
             Bar(u,x,399,111,9);
+            if(u.Bleed>0 || u.Poison>0)
+            {
+                string condition=(u.Bleed>0?$"流血 {u.Bleed}  ":"")+(u.Poison>0?$"中毒 {u.Poison}":"");
+                Frame(new(x-69,153,138,34),Ink,Rose,7,false);
+                Mid(condition.Trim(),x,170,16,Rose,true);
+            }
             rank++;
         }
 
         Footer(491);
         Line(700,517,700,784,Sepia,2);
         FloorPlan(false);
-        Mid("战利品",1344,542,18,Quiet,true);
-        Token("coin",1314,583,40);
-        Text(Run.Loot.ToString(),1344,581,22,Gold,true);
+        Mid("战利品",1344,528,18,Quiet,true);
+        Token("coin",1314,563,37);
+        Text(Run.Loot.ToString(),1344,562,21,Gold,true);
+        Mid($"装备  {Run.Finds} 件",1344,598,16,Mint,true);
         Line(1285,621,1404,621,Sepia,2);
         Token("lantern",1344,675,68);
         Mid(Run.LightTurns>0?$"灯火  {Run.LightTurns} 回合":"灯火未亮",1344,734,17,Run.LightTurns>0?Gold:Quiet,true);
@@ -151,7 +164,7 @@ internal sealed partial class Storybook
         string label=current.Feature switch {
             Feature.Door=>Run.Step==0?"返回起点":"进入房间",
             Feature.Lantern=>"点亮提灯",Feature.Satchel=>"搜索行囊",_=>"调查" };
-        string hint=walking!=0?"行进中":current.Available?current.Feature switch {
+        string hint=walking!=0?(Run.Note.Length==0?"行进中":Run.Note):current.Available?current.Feature switch {
             Feature.Door=>Run.Step==0?"按 D 或 → 出发，按 E 返回原房间":$"按 E 进入{goal.Title}",
             Feature.Lantern=>"旧提灯    ·    点亮后，接下来 4 格每人每格恢复 1 点生命",
             _=>"遗落的行囊    ·    可以在此搜索战利品" }:

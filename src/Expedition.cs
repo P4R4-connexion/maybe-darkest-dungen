@@ -18,9 +18,16 @@ internal enum Reward { Heal, Coin, Potion, Survey, Kit }
 internal record Choice(string Label, Reward Reward, int Amount);
 internal record Encounter(string Story, Choice First, Choice Second);
 
-internal sealed class Expedition(int? seed = null)
+internal sealed partial class Expedition
 {
-    private readonly int battleSeed = seed ?? Random.Shared.Next();
+    private readonly int battleSeed;
+    public Expedition(int? seed=null)
+    {
+        battleSeed=seed??Random.Shared.Next();
+        foreach(var u in Team)
+            for(int slot=0;slot<4;slot++)
+                if(u.Slot(slot).Item is { } piece) locker.Add(piece);
+    }
     // Grid coordinates are independent of the minimap and expanded view sizes.
     public static readonly Room[] Rooms =
     [
@@ -77,6 +84,7 @@ internal sealed class Expedition(int? seed = null)
     public int Bottles { get; private set; } = 2;
     public int Trips { get; private set; }
     public int Victories { get; private set; }
+    public int GearBroughtHome { get; private set; }
     public int Wins { get; private set; }
     public int Prize { get; private set; }
     public string Note { get; private set; } = "";
@@ -121,12 +129,13 @@ internal sealed class Expedition(int? seed = null)
     {
         if (Scene!=Scene.Inn) return;
         Trips++;
+        PackGear();
         Visited.Clear();
         traversed.Clear();
         Visited.Add(0);
         paths.Clear();
         Road=null;
-        Here=Loot=Wins=Prize=Step=TravelTurns=LightTurns=0;
+        Here=Loot=Wins=Prize=Step=TravelTurns=LightTurns=GearBroughtHome=0;
         Destination=-1;
         surveyed=false;
         // The entrance event automatically hands out this trip's supplies.
@@ -200,12 +209,13 @@ internal sealed class Expedition(int? seed = null)
         Step+=direction;
         TravelTurns++;
         Scout();
-        Note="";
+        int loss=Team.Sum(u=>u.TickWounds());
+        Note=loss>0?$"流血与中毒共损失 {loss} 点生命  ":"";
         if(LightTurns>0)
         {
             LightTurns--;
             int healed=Restore(1);
-            Note=$"灯火回暖，全队共恢复 {healed} 点生命";
+            Note+=$"灯火回暖，全队共恢复 {healed} 点生命";
         }
     }
 
@@ -222,7 +232,7 @@ internal sealed class Expedition(int? seed = null)
                 break;
             case Feature.Satchel:
                 Loot+=3;
-                Note="从行囊中找到 3 枚金币";
+                Note=$"行囊中找到 3 金币和「{FindGear().Name}」，按 I 查看";
                 break;
             case Feature.Door:
                 EnterDoor();
@@ -263,8 +273,9 @@ internal sealed class Expedition(int? seed = null)
             case RoomKind.Treasure:
                 Visited.Add(Here);
                 Loot+=20;
-                Note="木箱里有 20 枚金币。";
-                if (Bottles<PackSize) { Bottles++; Note="找到 20 枚金币和 1 瓶药剂。"; }
+                string potion=Bottles<PackSize?"、1 瓶药剂":"";
+                if (Bottles<PackSize) Bottles++;
+                Note=$"找到 20 金币{potion}和「{FindGear().Name}」，按 I 查看";
                 break;
         }
     }
@@ -314,6 +325,7 @@ internal sealed class Expedition(int? seed = null)
         if (!Fight.Won) return;
         Wins++;
         Prize = Place.Danger switch { 1 => 14, 2 => 22, _ => 60 };
+        PrizeGear=FindGear();
         Loot += Prize;
         Visited.Add(Here);
         Scene = Scene.Spoils;
@@ -327,7 +339,7 @@ internal sealed class Expedition(int? seed = null)
             Victories++;
             if(!stay) { Finish("找回了失落的钟舌"); return; }
         }
-        Note = $"战斗胜利，收获 {Prize} 枚金币。";
+        Note = $"战斗胜利，收获 {Prize} 金币和「{PrizeGear!.Name}」，按 I 查看";
         Fight = null;
         Scene = Scene.Map;
     }
@@ -345,6 +357,8 @@ internal sealed class Expedition(int? seed = null)
     private void Finish(string text)
     {
         Outcome = text;
+        GearBroughtHome=Finds;
+        UnpackGear();
         Purse += Loot;
         Scene = Scene.Home;
         Fight = null;
@@ -354,7 +368,7 @@ internal sealed class Expedition(int? seed = null)
     {
         if (Scene != Scene.Home) return;
         // Death of a companion only lasts until the inn.
-        foreach (var u in Team) { u.Hp = u.MaxHp; u.ClearEffects(); }
+        foreach (var u in Team) { u.Hp = u.MaxHp; u.ClearEffects(); u.Bleed=u.Poison=0; }
         Loot = 0;
         Scene = Scene.Inn;
     }

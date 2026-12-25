@@ -97,16 +97,21 @@ internal sealed partial class Storybook
                 Contact.Support when impact.HpChange>0=>$"+{impact.HpChange}",
                 Contact.Support=>action.Id switch {
                     "mend" or "wave"=>"满血","rally"=>"鼓舞","ward"=>"祝祷",_=>"护盾" },
-                _=>$"−{-impact.HpChange}"
+                _=>(impact.Critical?"暴击 ":"")+$"−{-impact.HpChange}"
             };
             Color tone=impact.Contact switch {
                 Contact.Dodge=>C(0x385677),Contact.Block=>C(0x555077),
                 Contact.Support=>Teal,_=>Ruby };
             float cy=point.Y-(impact.Target.Kind=="boss"?247:222)-36*Ease(t);
-            float width=label.Length>3?105:85;
+            float width=label.Length>3?114:85;
             Oval(x,cy+3,width+4,52,Ink);
             Oval(x,cy,width,50,tone,Cream,2.6f);
-            Mid(label,x,cy-1,impact.Contact is Contact.Hit?28:21,Pale,true,Sans,width-13);
+            Mid(label,x,cy-1,impact.Contact is Contact.Hit?28:21,impact.Critical?Gold:Pale,true,Sans,width-13);
+            if(impact.Condition.Length>0)
+            {
+                Frame(new(x-47,cy+28,94,29),Ink,Gold,5,false);
+                Mid(impact.Condition,x,cy+42,16,impact.Condition.StartsWith("抵抗")?Mint:Rose,true);
+            }
         }
     }
 

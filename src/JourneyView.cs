@@ -72,6 +72,7 @@ internal sealed partial class Storybook
         Text(unit.Name,1108,141,29,Ink,true);
         Text($"{unit.Role}    生命 {unit.MaxHp}",1108,176,19,Muted);
         Text($"精准 {unit.Accuracy}%    闪避 {unit.Dodge}%",1108,207,17,Teal,true);
+        Button(new(1288,123,111,42),"属性  I",OpenGear,Teal,16);
         Rule(1200,235,170,Sepia);
         int i=0;
         foreach (var skill in Battle.Book(unit))
@@ -79,7 +80,7 @@ internal sealed partial class Storybook
             float y=278+79*i++;
             SkillArt.Draw(g,skill.Id,new(1010,y-26,56,56),true);
             Text(skill.Name,1083,y-14,21,Ink,true);
-            Text(skill.Description,1083,y+14,16,Muted,false,false,Sans,310);
+            Text(skill.Describe(unit),1083,y+14,16,Muted,false,false,Sans,310);
         }
     }
 }

@@ -57,42 +57,40 @@ internal sealed record Skill(string Id, string Name, int[] From, int[] To,
     int VsMark = 0, int Snare = 0, string Flavor = "")
 {
     public bool Friendly => Target != Aim.Enemy;
-    public string Description
+    public string Description=>Describe(null);
+    public string Describe(Unit? caster)
     {
-        get
+        if (Target == Aim.Adjacent) return "与相邻队友交换站位，消耗本次行动";
+        var parts = new List<string>(3);
+        if (Flavor.Length > 0) parts.Add(Flavor);
+        if (!Friendly)
         {
-            if (Target == Aim.Adjacent) return "与相邻队友交换站位，消耗本次行动";
-            var parts = new List<string>(3);
-            if (Flavor.Length > 0) parts.Add(Flavor);
-            if (!Friendly)
+            string range = To switch
             {
-                string range = To switch
-                {
-                    [1, 2, 3, 4] => "全体敌人",
-                    [1, 2] => "敌方前两位",
-                    [3, 4] => "后排敌人",
-                    _ => $"敌方第 {string.Join("、", To)} 位"
-                };
-                string prefix = Area ? $"对{range}各" : To is [3, 4] ? $"对一名{range}" : "";
-                parts.Add($"{prefix}造成 {Damage} 点伤害");
-                if (Shield > 0) parts.Add($"自身获得 {Shield} 点护盾");
-                if (MarkHits > 0) parts.Add($"命中后，目标下 {MarkHits} 次受击各 +{MarkBonus}");
-                if (VsMark > 0) parts.Add($"命中标记再额外 +{VsMark}");
-                if (Snare > 0) parts.Add($"命中后，目标下次攻击伤害 −{Snare}");
-            }
-            else
-            {
-                string subject = Target switch
-                {
-                    Aim.Self => "自身", Aim.Pair => "自己与另一名队员各",
-                    _ when Area => To is [1, 2, 3, 4] ? "全队各" : $"第 {string.Join("、", To)} 位队员各",
-                    _ => "一名队员"
-                };
-                if (Heal > 0) parts.Add($"{subject}恢复 {Heal} 点生命");
-                if (Shield > 0) parts.Add($"{subject}获得 {Shield} 点护盾");
-                if (Power > 0) parts.Add($"{(parts.Count == 0 ? subject : "")}下次攻击伤害 +{Power}，不叠加");
-            }
-            return string.Join("，", parts);
+                [1, 2, 3, 4] => "全体敌人",
+                [1, 2] => "敌方前两位",
+                [3, 4] => "后排敌人",
+                _ => $"敌方第 {string.Join("、", To)} 位"
+            };
+            string prefix = Area ? $"对{range}各" : To is [3, 4] ? $"对一名{range}" : "";
+            parts.Add($"{prefix}造成 {caster?.DamageText(Damage)??Damage.ToString()} 点伤害");
+            if (Shield > 0) parts.Add($"自身获得 {Shield} 点护盾");
+            if (MarkHits > 0) parts.Add($"命中后，目标下 {MarkHits} 次受击各 +{MarkBonus}");
+            if (VsMark > 0) parts.Add($"命中标记再额外 +{VsMark}");
+            if (Snare > 0) parts.Add($"命中后，目标下次攻击伤害 −{Snare}");
         }
+        else
+        {
+            string subject = Target switch
+            {
+                Aim.Self => "自身", Aim.Pair => "自己与另一名队员各",
+                _ when Area => To is [1, 2, 3, 4] ? "全队各" : $"第 {string.Join("、", To)} 位队员各",
+                _ => "一名队员"
+            };
+            if (Heal > 0) parts.Add($"{subject}恢复 {Heal} 点生命");
+            if (Shield > 0) parts.Add($"{subject}获得 {Shield} 点护盾");
+            if (Power > 0) parts.Add($"{(parts.Count == 0 ? subject : "")}下次攻击伤害 +{Power}，不叠加");
+        }
+        return string.Join("，", parts);
     }
 }

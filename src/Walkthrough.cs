@@ -83,7 +83,7 @@ internal static class Walkthrough
                 }
                 Check(game.Scene==Scene.Spoils,"胜利结算");
             }
-            File.WriteAllText(log,"Bellfall P1"+Environment.NewLine);
+            File.WriteAllText(log,"Bellfall 0.4"+Environment.NewLine);
             using (var window=new GameWindow())
             {
                 window.ClientSize=new Size(1024,660);
@@ -145,7 +145,9 @@ internal static class Walkthrough
             Elapse(280); Shot("windup");
             Elapse(161); Shot("impact");
             var contact=firstBattle.LastAction!.Impacts[0].Contact;
-            Check(game.Team[0].Shield==5 && firstBattle.Foes[0].Hp==firstBattle.Foes[0].MaxHp-(contact==Contact.Dodge?0:5),
+            int dealt=-firstBattle.LastAction.Impacts[0].HpChange;
+            Check(game.Team[0].Shield==5 && firstBattle.Foes[0].Hp==firstBattle.Foes[0].MaxHp-dealt &&
+                (contact==Contact.Dodge?dealt==0:dealt is >=4 and <=9),
                 "盾击按命中结果结算并增加自身护盾");
             ui.Tick(true); Elapse(435); Shot("bite"); ui.Tick(true);
             Check(firstBattle.Current?.Kind=="dragon","剑盾士使用盾击后敌人行动");
@@ -227,9 +229,67 @@ internal static class Walkthrough
             ui.Key(Keys.Enter);
             Check(ui.Run.Scene==Scene.Inn && ui.Run.Trips==0,"开启新局");
             VerifyActions(folder,Check);
+            VerifyGear(folder,Check);
             return 0;
         }
         catch(Exception e) { File.AppendAllText(log,e.ToString()); return 1; }
+    }
+
+    static void VerifyGear(string folder,Action<bool,string> check)
+    {
+        long now=0;
+        using var ui=new Storybook(()=>now,seed:0);
+        var game=ui.Run;
+        var first=game.Team[0];var second=game.Team[1];
+        void Click(int x,int y) { ui.Click(new(x,y)); ui.Release(Keys.LButton); }
+        void Shot(string name,int x=-1,int y=-1)
+        {
+            ui.Mouse=new(x,y);
+            ui.Draw().Save(Path.Combine(folder,name+".png"),ImageFormat.Png);
+        }
+        void Move(int count,Keys key)
+        {
+            for(int i=0;i<count;i++)
+            {
+                ui.Key(key); ui.Release(key); now+=Storybook.StepMs; ui.Tick();
+            }
+        }
+        Click(980,48);
+        Shot("equipment",1080,263);
+        Click(1090,265);
+        check(first.Accuracy==88 && first.Slot(0).Item?.Name=="破阵重刃","酒馆更换武器，增伤和精准惩罚同时生效");
+        Click(560,552);
+        Click(1040,357);
+        check(first.MaxHp==41 && first.Hp==41,"饰品二穿戴琥珀吊坠");
+        Shot("charms",1090,453);
+        ui.Key(Keys.I);
+        ui.Key(Keys.Enter);
+        var original=first.Slot(0); var peer=second.Slot(0);
+        ui.Key(Keys.A);
+        Move(9,Keys.D); ui.Key(Keys.E);
+        check(game.Finds==1 && game.Step==9,"主动调查走廊行囊获得首件装备");
+        ui.Key(Keys.I);
+        Shot("field-gear",1033,265);
+        Click(1033,265);
+        check(first.Slot(2).Temporary!=null && first.MaxHp==38,"途中使用拾取饰品");
+        Click(604,264);Click(1226,177);
+        Shot("exchange",1156,261);
+        Click(1156,261);
+        check(first.Slot(0)==peer && second.Slot(0)==original,"队员在走廊互换武器");
+        ui.Key(Keys.Escape);
+        Move(3,Keys.D);ui.Key(Keys.E);
+        check(game.Scene==Scene.Map && game.Finds==2,"宝藏房装备进入本趟物品栏");
+        ui.Key(Keys.Escape);ui.Key(Keys.Enter);ui.Key(Keys.Enter);
+        check(game.Scene==Scene.Inn && first.Slot(0)==original && second.Slot(0)==peer &&
+            first.Slot(2).Temporary==null && game.AvailableGear().Any(g=>g.Name=="余烬之戒"),
+            "回酒馆恢复出发配置，拾取装备入库");
+        ui.Key(Keys.Enter);ui.Key(Keys.W);Move(12,Keys.D);ui.Key(Keys.E);
+        ui.Key(Keys.I);
+        var acting=game.Fight!.Current;
+        Shot("combat-stats");
+        Click(1060,263);ui.Key(Keys.D2);ui.Key(Keys.Escape);
+        check(game.Scene==Scene.Fight && game.Fight.Current==acting && first.Slot(0)==original,
+            "战斗中查看属性不改变装备或消耗行动");
     }
 
     static void VerifyActions(string folder,Action<bool,string> check)

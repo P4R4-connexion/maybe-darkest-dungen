@@ -268,6 +268,12 @@ internal sealed partial class Storybook : IDisposable
             default: Combat(); Result(); break;
         }
         if (confirm) ConfirmRetreat();
+        else if(gearMember!=null) EquipmentPanel(gearMember);
+        else if(CanInspectGear)
+        {
+            float x=Run.Scene switch {Scene.Inn=>913,Scene.Corridor=>963,Scene.Fight=>1047,_=>1026};
+            Button(new(x,22,180,55),Run.Scene==Scene.Fight?"查看属性  I":"角色装备  I",OpenGear,Ink,19);
+        }
         return page;
     }
 
@@ -283,12 +289,19 @@ internal sealed partial class Storybook : IDisposable
 
     public void Key(Keys key)
     {
+        if(gearMember!=null)
+        {
+            if(key is Keys.I or Keys.Escape or Keys.RButton) gearMember=null;
+            if(key is >=Keys.D1 and <=Keys.D4) SelectMember(Run.Team[key-Keys.D1]);
+            return;
+        }
         if (confirm)
         {
             if (key == Keys.Escape) confirm=false;
             else if (key == Keys.Enter) Retreat();
             return;
         }
+        if(key==Keys.I && CanInspectGear) { OpenGear(); return; }
         if ((Run.Scene is Scene.Corridor or Scene.Event or Scene.Map) && ExploreKey(key)) return;
         if (key == Keys.Escape)
         {
@@ -338,7 +351,7 @@ internal sealed partial class Storybook : IDisposable
         Mid("返回铜铃酒馆？",720,321,39,Ink,true,Kai);
         Rule(720,362,211,Sepia);
         Mid(Run.Scene == Scene.Map ? "带回全部战利品，本次迷宫进度将重置。" :
-            "紧急撤退只能带回本趟战利品的一半。",720,406,21,Muted);
+            "紧急撤退带回一半金币和已收集的装备。",720,406,21,Muted);
         Button(new(476,461,227,60),"继续探险",()=>confirm=false,Teal);
         Button(new(737,461,227,60),"确认返回",Retreat,Ruby);
     }
@@ -353,8 +366,8 @@ internal sealed partial class Storybook : IDisposable
         Rule(720,377,233,Sepia);
         Mid(lost?"玩家倒下了，本局结束。":home?Run.Outcome:boss?"鹿角枭落败，钟舌回到了你的手中。":$"已清理「{Run.Place.Title}」，前路暂时安全。",720,420,23,Ink,true);
         Mid(lost?$"本趟探索 {Run.Visited.Count} 间房，赢得 {Run.Wins} 场战斗":
-            home?$"探索 {Run.Visited.Count} 间房    ·    战胜 {Run.Wins} 队敌人    ·    带回 {Run.Loot} 金币":
-            $"获得 {Run.Prize} 枚金币    ·    本趟收获 {Run.Loot} 枚",720,474,21,Muted);
+            home?$"探索 {Run.Visited.Count} 间房   ·   胜利 {Run.Wins} 场   ·   {Run.Loot} 金币   ·   装备入库 {Run.GearBroughtHome} 件":
+            $"获得 {Run.Prize} 金币和「{Run.PrizeGear?.Name}」    ·    本趟 {Run.Loot} 金币",720,474,20,Muted);
         if (boss && Run.Scene==Scene.Spoils)
         {
             Button(new(462,529,246,66),"留在祭坛",()=>Run.Continue(stay:true),Muted,23);

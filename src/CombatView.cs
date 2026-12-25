@@ -210,10 +210,10 @@ internal sealed partial class Storybook
         Text(detail.Friendly?"友方":"敌方",1244,663,15,Quiet,true);
         Ranks(1330,664,detail.To,detail.Friendly,detail.Friendly?Mint:Rose);
         Line(998,691,1406,691,Sepia);
-        Text(detail.Description,998,719,19,Chalk,true,false,Sans,410);
+        Text(detail.Describe(current),998,719,19,Chalk,true,false,Sans,410);
         string tip=!Ready?(pending?$"{animation!.Actor.Name}  ·  {animation.Name}":"战斗结束"):
             !fight.CanUse(inspect)?"当前站位或目标不符合要求":
-            hover!=null?$"{hover.Name}  ·  {hover.Role}    精准 {hover.Accuracy}%    闪避 {hover.Dodge}%":
+            hover!=null?$"{hover.Name}  ·  {hover.Role}    防御 {hover.Defense}    精准 {hover.Accuracy}%    闪避 {hover.Dodge}%":
             detail.Area?"点击任一标记目标，施放范围技能":
             detail.Id=="wait"?"点击行动者本人进行防守":detail.Id=="move"?"点击相邻队友交换站位":
             detail.Friendly?"点击我方目标施放技能":"点击红色标记的敌人进行攻击";

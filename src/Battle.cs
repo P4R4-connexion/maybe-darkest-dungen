@@ -1,20 +1,33 @@
 namespace Bellfall;
 
-internal sealed class Unit(string kind, string name, string role, int maxHp, bool hero = false)
+internal sealed partial class Unit(string kind, string name, string role, int maxHp, bool hero = false)
 {
     public string Kind { get; } = kind;
     public string Name { get; } = name;
     public string Role { get; } = role;
-    public int MaxHp { get; } = maxHp;
+    public int MaxHp => Value(Stat.Hp);
     public int Hp { get; set; } = maxHp;
-    public int Accuracy { get; set; } = 100;
-    public int Dodge { get; set; } = 30;
+    int baseAccuracy=100,baseDodge=30;
+    public int Accuracy { get=>Value(Stat.Accuracy); set=>baseAccuracy=value; }
+    public int Dodge { get=>Value(Stat.Dodge); set=>baseDodge=value; }
     public bool Hero { get; } = hero;
     public bool Alive => Hp > 0;
 
     // Combat-only effects. Shields absorb points, marks count hits, other effects last one attack.
-    internal int Shield, Power, Marks, MarkBonus, Snare;
-    internal void ClearEffects() => Shield = Power = Marks = MarkBonus = Snare = 0;
+    internal int Shield, Power, Marks, MarkBonus, Snare, Blind;
+    internal void ClearEffects() => Shield = Power = Marks = MarkBonus = Snare = Blind = 0;
+    // Wounds persist into exploration. Only movement advances their timers.
+    internal int Bleed, Poison;
+    public int TickWounds()
+    {
+        if(!Alive) return 0;
+        int loss=0;
+        if(Bleed>0) { Bleed--; loss++; }
+        if(Poison>0) { Poison--; loss++; }
+        loss=Math.Min(loss,Hp-1);
+        Hp-=loss;
+        return loss;
+    }
     public string Status
     {
         get
@@ -25,6 +38,9 @@ internal sealed class Unit(string kind, string name, string role, int maxHp, boo
             if (Power > 0) labels.Add($"力+{Power}");
             if (Marks > 0) labels.Add($"印×{Marks}");
             if (Snare > 0) labels.Add($"缚−{Snare}");
+            if (Blind > 0) labels.Add($"盲−{Blind}");
+            if (Bleed > 0) labels.Add($"血{Bleed}");
+            if (Poison > 0) labels.Add($"毒{Poison}");
             return string.Join(" ", labels);
         }
     }
@@ -39,7 +55,8 @@ internal sealed class Unit(string kind, string name, string role, int maxHp, boo
 }
 
 internal enum Contact { Hit, Block, Dodge, Support, Swap }
-internal sealed record Impact(Unit Target, Contact Contact, int HpChange = 0, int Absorbed = 0);
+internal sealed record Impact(Unit Target, Contact Contact, int HpChange = 0, int Absorbed = 0,
+    bool Critical=false, string Condition="");
 internal sealed record BattleAction(Unit Actor, string Id, string Name, Impact[] Impacts);
 
 internal sealed class Battle
@@ -60,9 +77,11 @@ internal sealed class Battle
     private readonly Random _random;
     private readonly List<Unit> _queue = [];
 
-    public Battle(List<Unit> party, int difficulty, int seed)
+    public Battle(List<Unit> party, int difficulty, int seed) : this(party,difficulty,new Random(seed)) { }
+
+    internal Battle(List<Unit> party, int difficulty, Random random)
     {
-        _random = new Random(seed);
+        _random = random;
         Party = party;
         Foes = difficulty switch
         {
@@ -189,9 +208,9 @@ internal sealed class Battle
             {
                 Contact.Dodge => "闪避",
                 Contact.Block => "挡下了攻击",
-                _ => $"−{-hit.HpChange}" + (hit.Target.Alive ? "" : hit.Target.Hero ? "，阵亡" : "，击倒")
+                _ => (hit.Critical?"暴击 ":"")+$"−{-hit.HpChange}" + (hit.Target.Alive ? "" : hit.Target.Hero ? "，阵亡" : "，击倒")
             };
-            return $"{hit.Target.Name} {detail}";
+            return $"{hit.Target.Name} {detail}" + (hit.Condition==""?"":$"，{hit.Condition}");
         }
         int missed = impacts.Count(i => i.Contact == Contact.Dodge);
         int blocked = impacts.Count(i => i.Contact == Contact.Block);
@@ -200,32 +219,35 @@ internal sealed class Battle
             + (missed > 0 ? $"，{missed} 个闪避" : "") + (blocked > 0 ? $"，{blocked} 个格挡" : "");
     }
 
-    private static string ApplyAttackEffects(Skill skill, Unit actor, Impact[] impacts)
+    private string ApplyAttackEffects(Skill skill, Unit actor, Impact[] impacts)
     {
-        string result = AttackMessage(impacts);
         // Bash guards its user even when the opponent dodges.
-        if (skill.Shield > 0)
+        actor.Shield+=skill.Shield;
+        for(int i=0;i<impacts.Length;i++)
         {
-            actor.Shield += skill.Shield;
-            result += $"，{actor.Name}护盾 +{skill.Shield}";
-        }
-        bool affected = false;
-        foreach (var impact in impacts)
-        {
+            var impact=impacts[i];
             var target = impact.Target;
             if (impact.Contact == Contact.Dodge || !target.Alive) continue;
-            affected = true;
-            if (skill.MarkHits > 0)
-            {
-                target.Marks = skill.MarkHits;
-                target.MarkBonus = skill.MarkBonus;
-            }
-            if (skill.Snare > 0) target.Snare = skill.Snare;
+            if(skill.MarkHits>0) impacts[i]=Inflict(impact,Stat.Mark,skill.MarkHits,skill.MarkBonus);
+            if(skill.Snare>0) impacts[i]=Inflict(impacts[i],Stat.Snare,skill.Snare);
         }
-        if (!affected) return result;
-        if (skill.MarkHits > 0) result += $"，{skill.Name}×{skill.MarkHits}";
-        if (skill.Snare > 0) result += $"，攻击 −{skill.Snare}";
-        return result;
+        return AttackMessage(impacts)+(skill.Shield>0?$"，{actor.Name}护盾 +{skill.Shield}":"");
+    }
+
+    Impact Inflict(Impact impact,Stat effect,int value,int markBonus=0)
+    {
+        var u=impact.Target;
+        string name=Affix.Name(effect);
+        if(_random.Next(100)<u.Value(effect)) return impact with {Condition="抵抗"+name};
+        switch(effect)
+        {
+            case Stat.Bleed: u.Bleed=value; break;
+            case Stat.Poison: u.Poison=value; break;
+            case Stat.Blind: u.Blind=value; break;
+            case Stat.Mark: u.Marks=value; u.MarkBonus=markBonus; break;
+            case Stat.Snare: u.Snare=value; break;
+        }
+        return impact with {Condition=name};
     }
 
     private Impact[] Hit(Unit actor, Unit[] targets, int baseDamage, int vsMark = 0)
@@ -239,20 +261,24 @@ internal sealed class Battle
                 impacts[i] = new(target, Contact.Dodge);
                 continue;
             }
-            int damage = baseDamage + actor.Power - actor.Snare;
+            var (low,high)=actor.DamageRange(baseDamage);
+            int damage = _random.Next(low,high+1) + actor.Power - actor.Snare;
             if (target.Marks > 0)
             {
                 damage += target.MarkBonus + vsMark;
                 if (--target.Marks == 0) target.MarkBonus = 0;
             }
-            int absorbed = Math.Min(target.Shield, Math.Max(0, damage));
+            bool critical=_random.Next(100)<actor.Crit;
+            if(critical) damage=(damage*3+1)/2;
+            damage=Math.Max(0,damage-target.Defense);
+            int absorbed = Math.Min(target.Shield, damage);
             target.Shield -= absorbed;
             int dealt = Math.Clamp(damage - absorbed, 0, target.Hp);
             target.Hp -= dealt;
-            impacts[i] = new(target, dealt == 0 ? Contact.Block : Contact.Hit, -dealt, absorbed);
+            impacts[i] = new(target, dealt == 0 ? Contact.Block : Contact.Hit, -dealt, absorbed, critical);
         }
         // Power and snare last one attempt, marks last a number of actual contacts.
-        actor.Power = actor.Snare = 0;
+        actor.Power = actor.Snare = actor.Blind = 0;
         return impacts;
     }
 
@@ -270,6 +296,16 @@ internal sealed class Battle
             _ => throw new InvalidOperationException(actor.Kind)
         };
         var impacts = Hit(actor, targets, damage);
+        for(int i=0;i<impacts.Length;i++)
+        {
+            var impact=impacts[i];
+            if(impact.Contact!=Contact.Hit || !impact.Target.Alive || _random.Next(100)>=35) continue;
+            impacts[i]=id switch {
+                "bite"=>Inflict(impact,Stat.Bleed,2), "spore"=>Inflict(impact,Stat.Poison,3),
+                "dust"=>Inflict(impact,Stat.Blind,15), "dive"=>Inflict(impact,Stat.Mark,1,2),
+                "storm"=>Inflict(impact,Stat.Snare,2), _=>impact
+            };
+        }
         LastAction = new(actor, id, name, impacts);
         Message = $"{actor.Name} · {name}　{AttackMessage(impacts)}";
         Advance();

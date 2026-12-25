@@ -171,6 +171,29 @@ internal static class Landmarks
                 case "coin": Coin(); break;
                 case "potion": Vial(); break;
                 case "bell": Bell(); break;
+                case "ring":
+                    Oval(Brass,5,50,58,31,30);
+                    Oval(Ink,3,50,58,20,20);
+                    Shape(Scarlet,5,26,23,37,11,61,8,74,22,50,48);
+                    Line(Coral,4,30,23,71,21);
+                    Line(Shine,3,41,14,34,24,47,33);
+                    Gleam(79,50,12);
+                    break;
+                case "pendant":
+                    Line(Brass,6,19,10,49,39,80,9);
+                    Oval(Gold,4,50,36,10,11);
+                    Shape(Brass,5,50,32,78,61,51,93,22,62);
+                    Shape(Aqua,4,50,43,69,61,51,81,32,62);
+                    Gleam(46,57,10);
+                    break;
+                case "knot":
+                    Line(Berry,10,38,48,32,73,19,88);
+                    Line(Scarlet,10,61,48,67,73,81,88);
+                    Curve(Berry,5,50,46,8,82,0,3,33,20,39,24,45,36,50,46);
+                    Curve(Scarlet,5,50,46,98,85,93,1,67,20,59,27,54,35,50,46);
+                    Oval(Gold,5,50,44,14,13);
+                    Gleam(47,41,8);
+                    break;
                 case "lantern":
                     Oval(Brass,5,50,20,13,13);
                     Oval(Ink,0,50,20,7,7);

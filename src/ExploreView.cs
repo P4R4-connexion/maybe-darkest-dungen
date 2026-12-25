@@ -163,7 +163,7 @@ internal sealed partial class Storybook
                 var border=r;
                 border.Inflate(4,4);
                 Frame(border,Teal,Gold,4,false);
-                hint=skill.Name+"    "+skill.Description;
+                hint=skill.Name+"    "+skill.Describe(u);
             }
             SkillArt.Draw(g,skill.Id,r,true);
             Mid(skill.Name,r.X+r.Width/2,644,17,over?Gold:Chalk,true);

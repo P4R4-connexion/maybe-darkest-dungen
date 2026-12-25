@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../src/Battle.cs" Link="Battle.cs" />
+    <Compile Include="../src/SkillBook.cs" Link="SkillBook.cs" />
+    <Compile Include="../src/Expedition.cs" Link="Expedition.cs" />
+    <Compile Include="../src/Corridor.cs" Link="Corridor.cs" />
+  </ItemGroup>
+</Project>

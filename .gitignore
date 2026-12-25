@@ -1,0 +1,13 @@
+**/bin/
+**/obj/
+.vs/
+dist/
+.tmp/
+*.user
+assets/party.png
+assets/companions.png
+assets/inn.png
+assets/foes.png
+assets/map.png
+assets/cave.png
+assets/sketch-map.png

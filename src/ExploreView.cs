@@ -67,10 +67,15 @@ internal sealed partial class Storybook
             case Keys.V: SwitchTab(PanelTab.Depth); return true;
             case Keys.B: SwitchTab(panel==PanelTab.Bag?PanelTab.Floor:PanelTab.Bag); return true;
             case Keys.Escape: case Keys.RButton:
-                StopTravel();
-                if(panel==PanelTab.Floor) return Run.Scene==Scene.Corridor;
-                SwitchTab(PanelTab.Floor);
-                return true;
+                if(panel!=PanelTab.Floor)
+                {
+                    SwitchTab(PanelTab.Floor);
+                    return true;
+                }
+                // Settle movement through this input, including any pit crossed
+                // since the last frame. Never pass Escape on to the landing room.
+                if(!PauseForPanel()) return true;
+                return Run.Scene==Scene.Corridor;
         }
         if(Run.Scene==Scene.Corridor)
         {

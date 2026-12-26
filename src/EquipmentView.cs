@@ -7,6 +7,7 @@ internal sealed partial class Storybook
     bool trade;
     string gearNotice="";
     const int GearPageSize=4;
+    const string TradeNeedsItems="互换双方的装备槽都需要有物品";
     bool CanInspectGear=> !confirm && (Run.Scene switch {
         Scene.Inn=>true,Scene.Map=>!campPrompt,
         Scene.Corridor=>Walking==0,Scene.Fight=>Ready,_=>false });
@@ -77,6 +78,11 @@ internal sealed partial class Storybook
         int slot=drop.Row.Contains(p)?selectedSlot:DetailTarget(p);
         if(slot<0) return;
         var owner=drop.Owner;
+        if(owner!=null && u.Slot(slot).Item==null)
+        {
+            gearNotice=TradeNeedsItems;
+            return;
+        }
         bool ok=owner==null?Run.Equip(u,slot,drop.Item):
             owner.Slot(drop.From).Item==drop.Item && Run.Exchange(u,slot,owner,drop.From);
         if(!ok) return;
@@ -140,7 +146,8 @@ internal sealed partial class Storybook
         }
         bool compare=false;
         Gear? candidate=null;
-        string preview="";
+        bool emptyTradeTarget=drag?.Owner!=null && target>=0 && slot.Item==null;
+        string preview=emptyTradeTarget?TradeNeedsItems:"";
         if(editable)
         {
             bool canRemove=slot.Item!=null && (inn || Run.BagUsed<Expedition.BagCapacity);
@@ -166,14 +173,14 @@ internal sealed partial class Storybook
             {
                 Token(trade?"bell":"satchel",1135,357,106);
                 Mid(trade?"没有可互换的装备":inn?"仓库中没有闲置装备":"背包中没有装备",1135,458,21,Chalk,true);
-                Mid(trade?"互换双方的装备槽都需要有物品":inn?"可卸下装备或与队员交换":"调查行囊、开启宝箱或赢得战斗可获得装备",1135,504,17,Quiet);
+                Mid(trade?TradeNeedsItems:inn?"可卸下装备或与队员交换":"调查行囊、开启宝箱或赢得战斗可获得装备",1135,504,17,Quiet);
             }
             int line=0;
             foreach(var (item,owner,index) in options.Skip(gearPage*GearPageSize).Take(GearPageSize))
             {
                 var row=new RectangleF(909,222+line++*99,453,89);
                 bool over=drag==null?row.Contains(Mouse):drag.Item==item;
-                if(over)
+                if(over && !emptyTradeTarget)
                 {
                     compare=true;
                     candidate=item;

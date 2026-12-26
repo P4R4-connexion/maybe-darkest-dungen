@@ -78,10 +78,13 @@ internal sealed partial class Storybook
         return true;
     }
 
-    void UseRoadObject()
+    void UseRoadObject((Feature Feature,int Tile)? clicked=null)
     {
         TravelTick();
         if(Run.Road==null || Run.Nearby==Feature.Empty) return;
+        // A delayed mouse event must not activate a different prop or door.
+        // Keyboard interaction still uses the party's current position.
+        if(clicked is { } target && target!=(Run.Nearby,Run.Position/Corridor.Span)) return;
         Run.Interact();
         if(Run.Road==null) LeaveRoad();
         if(Run.Scene==Scene.Fight)
@@ -281,8 +284,10 @@ internal sealed partial class Storybook
         };
         var target=door ? new RectangleF(x-142,108,284,283) : new RectangleF(x-76,290,152,148);
         var tip=new RectangleF(x-87,door?104:219,174,46);
-        Register(target,UseRoadObject);
-        Register(tip,UseRoadObject);
+        int tile=Run.Position/Corridor.Span;
+        void ClickTarget()=>UseRoadObject((feature,tile));
+        Register(target,ClickTarget);
+        Register(tip,ClickTarget);
         Frame(tip,target.Contains(Mouse)||tip.Contains(Mouse)?Teal:Ink,Gold,8);
         Mid(label+"   W",x,tip.Top+22,19,Gold,true);
         Shape(Gold,new(x-7,tip.Bottom+2),new(x+7,tip.Bottom+2),new(x,tip.Bottom+11));

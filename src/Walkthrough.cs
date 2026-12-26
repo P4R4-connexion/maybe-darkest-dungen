@@ -435,6 +435,24 @@ internal static class Walkthrough
                 game.Road==null && game.Scene==Scene.Map && game.TravelTurns==0,
                 $"从{name}主动下行后停在安全落点，长按不会续走");
         }
+        // The last painted frame shows a lantern. Before the next timer tick
+        // the party backs into the rope's range while the player clicks it.
+        {
+            long now=0;
+            using var ui=new Storybook(()=>now,seed:5);
+            var game=ui.Run;
+            ui.Key(Keys.Enter); SelectRoute(ui,4); now+=Storybook.TransitionMs; ui.Tick();
+            ui.Key(Keys.D); now+=forward*3/2; ui.Release(Keys.D);
+            check(game.Nearby==Feature.Lantern,"迟到的鼠标点击测试从提灯旁开始");
+            ui.Key(Keys.A); now+=Storybook.BackwardMs;
+            ui.Click(new(1083,341)); ui.EndPointer(ui.Mouse); ui.Release(Keys.A);
+            check(game.Scene==Scene.Corridor && game.Nearby==Feature.Rope && game.TravelTurns==2 &&
+                game.LightTurns==0 && !game.CellAt(0).Used && !game.CellAt(1).Used,
+                "掉帧时点击原来的提灯，不会误用另一格的绳索");
+            ui.Key(Keys.W);
+            check(ui.Transitioning && game.Floor==1,"再次按 W 可使用当前位置的绳索");
+        }
+        foreach(var stop in new[]{Keys.Escape,Keys.RButton,Keys.M})
         {
             long now=0;
             using var ui=new Storybook(()=>now,seed:7);
@@ -447,12 +465,14 @@ internal static class Walkthrough
             ui.Key(Keys.W);
             check(game.Scene==Scene.Corridor && game.CellAt(1).Feature==Feature.Pit &&
                 game.Nearby==Feature.Empty,"陷阱有预警且不可主动调查");
-            ui.Draw().Save(Path.Combine(folder,"pit.png"),ImageFormat.Png);
-            now+=8*forward;
-            ui.Key(Keys.M); ui.Release(Keys.D);
+            if(stop==Keys.M) ui.Draw().Save(Path.Combine(folder,"pit.png"),ImageFormat.Png);
+            now+=stop==Keys.M?8*forward:forward/4+1;
+            ui.Key(stop); ui.Release(Keys.D);
             check(ui.Transitioning && game.Here==18 && game.Position==0 && game.Road==null &&
                 game.Scene==Scene.Map && game.TravelTurns==6 && !game.Traversed(2,6) &&
-                game.Known(29) && game.Loot==20,"掉帧越过陷阱仍立即落地，未贯通原路，可见回程楼梯");
+                game.Known(29) && game.Loot==20 && game.ChartedCell(2,6,1)!.Used,
+                $"掉帧越过陷阱后按 {stop} 仍立即落地，未贯通原路，可见回程楼梯");
+            if(stop!=Keys.M) continue;
             Settle(); ui.Draw().Save(Path.Combine(folder,"landing.png"),ImageFormat.Png);
             ui.Key(Keys.V);
             ui.Draw().Save(Path.Combine(folder,"depth-fog.png"),ImageFormat.Png);
@@ -591,6 +611,13 @@ internal static class Walkthrough
         check(first.Slot(0).Item==null && first.MaxHp==41 && first.Hp==38 && game.BagUsed==4 &&
             game.BagAt(2).Item==original.Item && game.BagAt(3).Item==ring,
             "详情页卸下戒指后装备槽清空，戒指进入下一空格，生命不补满");
+        Click(640,504); Click(1226,177);
+        ui.Click(new(1156,261)); ui.DragPointer(new(640,300));
+        Shot("exchange-empty",640,300);
+        ui.EndPointer(ui.Mouse);
+        check(first.Slot(0).Item==null && first.Slot(1)==pendant && second.Slot(0)==peer &&
+            first.Hp==38 && game.BagUsed==4,"队友装备拖到空槽时拒绝互换，不改变装备、生命或背包");
+        Click(1010,177); Click(640,300);
         Click(1033,265);
         check(first.Slot(0)==original && first.Hp==38 && game.BagAt(2).Kind==PackKind.Empty && game.BagAt(3).Item==ring,
             "按格位顺序重穿出发武器，戒指不自动前移");

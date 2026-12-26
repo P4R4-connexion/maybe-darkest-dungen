@@ -10,38 +10,89 @@ internal sealed partial class Storybook : IDisposable
     internal bool Hot => hits.Any(h => h.Bounds.Contains(Mouse));
     readonly List<(RectangleF Bounds,Action Press)> hits = [];
     readonly Dictionary<(string,int,bool),Font> type = [];
-    readonly Art art = new();
-    readonly Bitmap page = Art.Surface(1440,810);
+    readonly Art art;
+    readonly Bitmap page;
     readonly Graphics g;
     readonly Func<long> clock;
     long Now => clock();
     bool confirm;
-    int swap = -1;
     int chosen;
     const string Kai = "KaiTi", Sans = "Microsoft YaHei", Book = "Georgia", Numbers = "Arial";
     static Color C(int rgb, int a=255) => Color.FromArgb(a,(rgb>>16)&255,(rgb>>8)&255,rgb&255);
     static readonly Color Ink=C(0x272432), Muted=C(0x574656), Gold=C(0xe1bb88), Cream=C(0xe7dbce),
         Teal=C(0x345a5a), Ruby=C(0x88454e), Pale=C(0xf4ece5), Sepia=C(0x8c808a),
         Chalk=C(0xe5dce1), Quiet=C(0xc1b7c6), Mint=C(0x96d4c7), Rose=C(0xfa9a8e);
-    readonly TextureBrush grain = PaperTooth();
+    readonly TextureBrush grain;
+    readonly StringFormat leftText,centerText;
+    readonly SolidBrush fillBrush;
+    readonly Dictionary<(RectangleF,float),PointF[]> edges=[];
+    readonly Dictionary<(float,float,float,float),PointF[]> lines=[];
+    bool disposed;
+    internal bool Animating=>Transitioning || (Run.Scene switch {
+        Scene.Map=>MovingInRoom, Scene.Corridor=>Walking!=0 || turnTime.HasValue,
+        Scene.Fight=>pending && !confirm, _=>false });
 
     public Storybook(Func<long>? clock=null, int? seed=null)
     {
         this.clock=clock ?? (()=>Environment.TickCount64);
         Run=new(seed);
-        g = Graphics.FromImage(page);
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
-        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        try
+        {
+            art=new Art();
+            page=Art.Surface(1440,810);
+            grain=PaperTooth();
+            leftText=TextFormat(StringAlignment.Near);
+            centerText=TextFormat(StringAlignment.Center);
+            fillBrush=new SolidBrush(Color.Black);
+            g=Graphics.FromImage(page);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
+            g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+        }
+        catch
+        {
+            Dispose();
+            throw;
+        }
     }
     public void Dispose()
     {
-        g.Dispose();
-        grain.Dispose();
-        art.Dispose();
-        page.Dispose();
+        if(disposed) return;
+        disposed=true;
+        FinishFade();
+        InvalidateRenderCaches();
+        hits.Clear();
+        // Construction can fail partway through native allocation.
+        g?.Dispose();
+        fillBrush?.Dispose();
+        leftText?.Dispose();
+        centerText?.Dispose();
+        grain?.Dispose();
+        art?.Dispose();
+        page?.Dispose();
         foreach (var font in type.Values) font.Dispose();
+        type.Clear();
+    }
+
+    static StringFormat TextFormat(StringAlignment alignment)
+    {
+        // GDI+ can return distinct wrappers around the same native default.
+        // Clone before changing alignment so left and centered text stay independent.
+        using var template=StringFormat.GenericTypographic;
+        var format=new StringFormat(template);
+        format.Alignment=alignment;
+        format.LineAlignment=StringAlignment.Center;
+        format.FormatFlags=StringFormatFlags.NoWrap;
+        return format;
+    }
+
+    // The page is painted synchronously on the window thread. No caller
+    // retains this brush past a single Fill or DrawString call.
+    SolidBrush Fill(Color color)
+    {
+        fillBrush.Color=color;
+        return fillBrush;
     }
 
     Font FontOf(int size, bool bold, string family)
@@ -55,14 +106,11 @@ internal sealed partial class Storybook : IDisposable
     // Text positions use the vertical centre. Center alignment also centres horizontally.
     void Text(string s, float x, float y, int px, Color color, bool bold=false, bool center=false, string family=Sans, float max=0)
     {
-        using var format = new StringFormat(StringFormat.GenericTypographic) {
-            Alignment = center ? StringAlignment.Center : StringAlignment.Near,
-            LineAlignment = StringAlignment.Center, FormatFlags = StringFormatFlags.NoWrap };
+        var format=center?centerText:leftText;
         Font f = FontOf(px,bold,family);
         if (max>0)
             while(px>12 && g.MeasureString(s,f,PointF.Empty,format).Width > max) f=FontOf(--px,bold,family);
-        using var b = new SolidBrush(color);
-        g.DrawString(s,f,b,new PointF(x,y),format);
+        g.DrawString(s,f,Fill(color),new PointF(x,y),format);
     }
 
     void Mid(string s,float x,float y,int px,Color color,bool bold=false,string family=Sans,float max=0) =>
@@ -70,8 +118,7 @@ internal sealed partial class Storybook : IDisposable
 
     void Box(RectangleF r, Color c)
     {
-        using var b = new SolidBrush(c);
-        g.FillRectangle(b,r);
+        g.FillRectangle(Fill(c),r);
     }
     void Stripe(float x,float y,float w,float h,Color top,Color bottom, bool horizontal=false)
     {
@@ -100,33 +147,50 @@ internal sealed partial class Storybook : IDisposable
 
     static PointF[] Sketch(PointF[] vertices, bool loop, float wobble)
     {
-        var path=new List<PointF>();
+        int segments=vertices.Length-(loop?0:1),length=1;
+        Span<int> counts=stackalloc int[segments];
+        for(int n=0;n<segments;n++)
+        {
+            var a=vertices[n]; var b=vertices[(n+1)%vertices.Length];
+            float dx=b.X-a.X,dy=b.Y-a.Y;
+            counts[n]=Math.Max(1,(int)(MathF.Sqrt(dx*dx+dy*dy)/5));
+            length+=counts[n];
+        }
+        var path=new PointF[length];
+        int index=0;
         var rng=new Random((int)(vertices[0].X*17+vertices[0].Y*23));
-        for(int n=0;n<vertices.Length-(loop?0:1);n++)
+        for(int n=0;n<segments;n++)
         {
             var a=vertices[n]; var b=vertices[(n+1)%vertices.Length];
             float dx=b.X-a.X, dy=b.Y-a.Y;
-            int count=Math.Max(1,(int)(MathF.Sqrt(dx*dx+dy*dy)/5));
+            int count=counts[n];
             for(int j=0;j<count;j++)
             {
                 float t=(float)j/count;
                 float jitter=wobble*(j==0?.38f:1);
-                path.Add(new(a.X+t*dx+(rng.NextSingle()-.5f)*jitter,
-                             a.Y+t*dy+(rng.NextSingle()-.5f)*jitter));
+                path[index++]=new(a.X+t*dx+(rng.NextSingle()-.5f)*jitter,
+                                  a.Y+t*dy+(rng.NextSingle()-.5f)*jitter);
             }
         }
-        path.Add(loop?path[0]:vertices[^1]);
-        return path.ToArray();
+        path[^1]=loop?path[0]:vertices[^1];
+        return path;
     }
     void Line(float x,float y,float u,float v,Color c,float width=1)
     {
         using var p = new Pen(c,width) {StartCap=LineCap.Round,EndCap=LineCap.Round,LineJoin=LineJoin.Round};
-        g.DrawLines(p,Sketch([new(x,y),new(u,v)],false,1.6f));
+        var key=(x,y,u,v);
+        if(!lines.TryGetValue(key,out var path))
+        {
+            path=Sketch([new(x,y),new(u,v)],false,1.6f);
+            // Avoid retaining travelling bars, effect rays and map coordinates.
+            if(lines.Count<128 && x==(int)x && y==(int)y && u==(int)u && v==(int)v)
+                lines.Add(key,path);
+        }
+        g.DrawLines(p,path);
     }
     void Oval(float x,float y,float w,float h,Color color,Color? stroke=null,float width=1)
     {
-        using var b = new SolidBrush(color);
-        g.FillEllipse(b,x-w/2,y-h/2,w,h);
+        g.FillEllipse(Fill(color),x-w/2,y-h/2,w,h);
         if (stroke is Color c)
         {
             using var p = new Pen(c,width) {LineJoin=LineJoin.Round};
@@ -143,16 +207,18 @@ internal sealed partial class Storybook : IDisposable
     }
     void Shape(Color color, params PointF[] points)
     {
-        using var b = new SolidBrush(color);
-        g.FillPolygon(b,points);
+        g.FillPolygon(Fill(color),points);
     }
     void Diamond(float x,float y,float r,Color c) =>
         Shape(c,new(x-r,y),new(x,y-r*1.25f),new(x+r,y),new(x,y+r*1.25f));
-    static PointF[] CardEdge(RectangleF r,float d)
+    PointF[] CardEdge(RectangleF r,float d)
     {
+        if(edges.TryGetValue((r,d),out var path)) return path;
         float x=r.X,y=r.Y,a=r.Right,b=r.Bottom;
-        return Sketch([new(x+d,y),new(a-d,y+1),new(a,y+d),new(a-1,b-d),new(a-d,b),new(x+d,b-1),
+        path=Sketch([new(x+d,y),new(a-d,y+1),new(a,y+d),new(a-1,b-d),new(a-d,b),new(x+d,b-1),
                        new(x,b-d),new(x+1,y+d)],true,2.6f);
+        if(edges.Count<192 && x*2==(int)(x*2) && y*2==(int)(y*2)) edges.Add((r,d),path);
+        return path;
     }
 
     void Frame(RectangleF r, Color fill, Color rim, float cut=9, bool shadow=true)
@@ -174,9 +240,14 @@ internal sealed partial class Storybook : IDisposable
 
     void Footer(int y)
     {
-        var strip=new RectangleF(0,y,1440,810-y);
-        Box(strip,C(0x332f40));
-        g.FillRectangle(grain,strip);
+        var strip=new Rectangle(0,y,1440,810-y);
+        DrawLayer(footerLayer,strip,()=>
+        {
+            Box(strip,C(0x332f40));
+            g.FillRectangle(grain,(RectangleF)strip);
+        });
+        // The upper stroke overlaps the moving scene. It cannot be baked
+        // into an opaque strip without copying bits of the scenery.
         Line(0,y,1440,y,Ink,6);
         Line(0,y+2,1440,y+3,C(0xb5a2a2),2);
     }
@@ -199,7 +270,17 @@ internal sealed partial class Storybook : IDisposable
         return over;
     }
 
-    void Token(string key,float x,float y,float size) => Landmarks.Draw(g,key,x,y,size);
+    void Token(string key,float x,float y,float size)
+    {
+        if(size!=(int)size || x!=(int)x || y!=(int)y) art.Landmarks.Draw(g,key,x,y,size);
+        else scaled.Draw(g,art.Landmarks.Get(key),Square(new(x,y),size));
+    }
+
+    void SkillIcon(string id,RectangleF bounds,bool enabled)
+    {
+        if(drag!=null || held!=null) art.Skills.Draw(g,id,bounds,enabled);
+        else scaled.Draw(g,art.Skills.Get(id,enabled),bounds);
+    }
 
     void Portrait(Unit unit,float x,float y,float size,Color ring)
     {
@@ -209,7 +290,10 @@ internal sealed partial class Storybook : IDisposable
         clip.AddEllipse(x-size/2,y-size/2,size,size);
         var state = g.Save();
         g.SetClip(clip);
-        g.DrawImage(art[unit.Kind+"-face"],new RectangleF(x-size/2,y-size/2,size,size));
+        var target=Square(new(x,y),size);
+        var face=art[unit.Kind+"-face"];
+        if(x!=(int)x || y!=(int)y) g.DrawImage(face,target);
+        else scaled.Draw(g,face,target);
         g.Restore(state);
     }
 
@@ -228,7 +312,12 @@ internal sealed partial class Storybook : IDisposable
         float shadow=Math.Min(w,width)*(1-Math.Clamp(lift/210,0,.55f));
         Oval(x,foot-1,shadow*.85f,18,C(0x321d21,65));
         Oval(x,foot-2,shadow*.7f,10,C(0x32202a,78));
-        g.DrawImage(sprite,new RectangleF(x-width/2,foot-h-lift,width,h));
+        // Moving combat effects use their exact subpixel offsets. Snap only
+        // the exploration pose, never the simulation, shadow or hit regions.
+        if(pending && (x!=(int)x || lift!=(int)lift))
+            g.DrawImage(sprite,new RectangleF(x-width/2,foot-h-lift,width,h));
+        else
+            scaled.Draw(g,sprite,new RectangleF(MathF.Round(x)-width/2,MathF.Round(foot-lift)-h,width,h));
     }
 
     void Bar(Unit unit, float cx, float cy, float w, float h=12, int? hp=null)
@@ -245,43 +334,48 @@ internal sealed partial class Storybook : IDisposable
         }
     }
 
-    void Resources()
-    {
-        Frame(new(1140,22,273,56),Ink,Gold);
-        Token("coin",1177,50,34);
-        Text((Run.Purse+(Run.Scene==Scene.Map ? Run.Loot : 0)).ToString(),1202,49,23,Cream,true,false,Numbers,62);
-        Line(1272,33,1272,66,Sepia,2);
-        Token("potion",1306,49,39);
-        Text($"{Run.Bottles} / {Expedition.PackSize}",1330,49,20,Cream,true,false,Numbers);
-    }
-
     public Bitmap Draw()
     {
         hits.Clear();
+        BeginScene();
+        long elapsed=Transitioning?Now-fadeStart:0;
+        if(Transitioning && elapsed<=TransitionMs-FadeMs)
+        {
+            DrawFade(elapsed);
+            return page;
+        }
         switch (Run.Scene)
         {
-            case Scene.Inn: Inn(); break;
+            case Scene.Inn: case Scene.Home: Inn(); break;
             case Scene.Map: case Scene.Event: Explore(); break;
             case Scene.Corridor: RoadScene(); break;
-            case Scene.Home: Inn(); Result(); break;
             case Scene.Fight: Combat(); break;
             default: Combat(); Result(); break;
         }
         if (confirm) ConfirmRetreat();
         else if(gearMember!=null) EquipmentPanel(gearMember);
-        else if(CanInspectGear)
+        else if(Run.Scene!=Scene.Inn && CanInspectGear)
         {
-            float x=Run.Scene switch {Scene.Inn=>913,Scene.Corridor=>963,Scene.Fight=>1047,_=>1026};
-            Button(new(x,22,180,55),Run.Scene==Scene.Fight?"查看属性  I":"角色装备  I",OpenGear,Ink,19);
+            float x=Run.Scene switch {Scene.Corridor=>963,Scene.Fight=>1047,_=>1026};
+            Button(new(x,22,180,55),"详细属性  I",OpenGear,Ink,19);
         }
+        DrawFade(elapsed);
         return page;
     }
 
     public void Click(PointF p)
     {
+        if(Transitioning || PointerBusy) return;
         Mouse=p;
         // Rebuild hit regions on the current state, even between successive mouse events.
         Draw();
+        ClickOnFrame(p);
+    }
+
+    internal void ClickOnFrame(PointF p)
+    {
+        if(Transitioning || PointerBusy) return;
+        Mouse=p;
         var hit = hits.LastOrDefault(h=>h.Bounds.Contains(p));
         hit.Press?.Invoke();
         hits.Clear();
@@ -289,12 +383,13 @@ internal sealed partial class Storybook : IDisposable
 
     public void Key(Keys key)
     {
-        if(gearMember!=null)
+        if(Transitioning) return;
+        if(PointerBusy)
         {
-            if(key is Keys.I or Keys.Escape or Keys.RButton) gearMember=null;
-            if(key is >=Keys.D1 and <=Keys.D4) SelectMember(Run.Team[key-Keys.D1]);
+            if(key is Keys.Escape or Keys.RButton) CancelPointer();
             return;
         }
+        if(gearMember!=null) { GearKey(key); return; }
         if (confirm)
         {
             if (key == Keys.Escape) confirm=false;
@@ -305,7 +400,7 @@ internal sealed partial class Storybook : IDisposable
         if ((Run.Scene is Scene.Corridor or Scene.Event or Scene.Map) && ExploreKey(key)) return;
         if (key == Keys.Escape)
         {
-            if (Run.Scene == Scene.Inn) swap=-1;
+            if (Run.Scene == Scene.Inn) tavernOpen=false;
             else if (Run.Scene == Scene.Map || (Run.Scene == Scene.Fight && Ready)) confirm = true;
             return;
         }
@@ -324,18 +419,35 @@ internal sealed partial class Storybook : IDisposable
 
     void Depart()
     {
-        swap=-1;
+        tavernOpen=false;
         Run.Depart();
         focus=Run.Team.First();
-        largeMap=bag=campPrompt=false;
+        StopTravel();
+        RoomLead=new(RoomStart,FloorLine);
+        panel=PanelTab.Floor;
+        ResetMapView();
+        campPrompt=false;
     }
-    void Retreat() { confirm=false; Run.Retreat(); }
+    void Retreat() { confirm=false; Run.Retreat(); ReturnToTown(); }
     void CloseResult()
     {
-        if (Run.Scene==Scene.Home) Run.CheckIn();
-        else if (Run.Scene==Scene.Defeat) Run=new();
-        else Run.Continue();
-        swap=-1;
+        if (Run.Scene==Scene.Defeat) Run=new();
+        else if(Run.Scene==Scene.Spoils) Run.Continue();
+        ReturnToTown();
+    }
+
+    void ReturnToTown()
+    {
+        if(Run.Scene==Scene.Home) Run.CheckIn();
+        if(Run.Scene!=Scene.Inn) return;
+        StopTravel();
+        CancelPointer();
+        focus=gearMember=actingHero=null;
+        positions.Clear();
+        initiative=[];
+        animation=null;
+        panel=PanelTab.Floor;
+        tavernOpen=campPrompt=confirm=false;
     }
 
     void Shade()
@@ -359,20 +471,20 @@ internal sealed partial class Storybook : IDisposable
     void Result()
     {
         Shade();
-        bool home=Run.Scene==Scene.Home, lost=Run.Scene==Scene.Defeat, boss=Run.Place.IsBoss;
+        bool lost=Run.Scene==Scene.Defeat, boss=Run.Place.IsBoss;
         Paper(new(404,170,632,465));
-        Token(lost?"fight":home?"entry":boss?"bell":"cache",720,250,100);
-        Mid(lost?"冒险止于此处":home?"归途小记":boss?"沉钟再鸣":"战斗胜利",720,330,48,lost?Ruby:Ink,true,Kai);
+        Token(lost?"fight":boss?"bell":"cache",720,250,100);
+        Mid(lost?"冒险止于此处":boss?"沉钟再鸣":"战斗胜利",720,330,48,lost?Ruby:Ink,true,Kai);
         Rule(720,377,233,Sepia);
-        Mid(lost?"玩家倒下了，本局结束。":home?Run.Outcome:boss?"鹿角枭落败，钟舌回到了你的手中。":$"已清理「{Run.Place.Title}」，前路暂时安全。",720,420,23,Ink,true);
+        Mid(lost?"玩家倒下了，本局结束。":boss?"鹿角枭落败，钟舌回到了你的手中。":$"已清理「{Run.Place.Title}」，前路暂时安全。",720,420,23,Ink,true);
         Mid(lost?$"本趟探索 {Run.Visited.Count} 间房，赢得 {Run.Wins} 场战斗":
-            home?$"探索 {Run.Visited.Count} 间房   ·   胜利 {Run.Wins} 场   ·   {Run.Loot} 金币   ·   装备入库 {Run.GearBroughtHome} 件":
             $"获得 {Run.Prize} 金币和「{Run.PrizeGear?.Name}」    ·    本趟 {Run.Loot} 金币",720,474,20,Muted);
+        if(!lost && Run.LastFindStored) Mid("背包已满，装备将在返镇时入库",720,507,16,Ruby,true);
         if (boss && Run.Scene==Scene.Spoils)
         {
             Button(new(462,529,246,66),"留在祭坛",()=>Run.Continue(stay:true),Muted,23);
             Button(new(732,529,246,66),"带回钟舌",CloseResult,Teal,23);
         }
-        else Button(new(565,529,310,66),lost?"重新开始":home?"在酒馆休整":"继续探索",CloseResult,Teal,25);
+        else Button(new(565,529,310,66),lost?"重新开始":"继续探索",CloseResult,Teal,25);
     }
 }

@@ -1,28 +1,18 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 
 namespace Bellfall;
 
 // Map and inventory miniatures. The pen works in a 100-unit square with a
 // clear gutter. Render each illustration once, independent of map zoom.
-internal static class Landmarks
+internal sealed class Landmarks() : Illustrations<string>(100)
 {
-    private static readonly Dictionary<string, Bitmap> Art = [];
+    protected override void Paint(Graphics canvas, string kind) => new Miniature(canvas).Paint(kind);
 
-    public static void Draw(Graphics g, string kind, float cx, float cy, float size)
-    {
-        if (!Art.TryGetValue(kind, out var picture))
-        {
-            picture = new Bitmap(200, 200, PixelFormat.Format32bppPArgb);
-            using var ink = Graphics.FromImage(picture);
-            ink.SmoothingMode = SmoothingMode.AntiAlias;
-            ink.ScaleTransform(2f, 2f);
-            new Miniature(ink).Paint(kind);
-            Art.Add(kind, picture);
-        }
-        g.DrawImage(picture, new RectangleF(cx - size / 2, cy - size / 2, size, size));
-    }
+    internal Bitmap Get(string kind) => Tile(kind);
+
+    public void Draw(Graphics g, string kind, float cx, float cy, float size) =>
+        g.DrawImage(Get(kind), new RectangleF(cx - size / 2, cy - size / 2, size, size));
 
     private sealed class Miniature(Graphics g)
     {
@@ -160,6 +150,10 @@ internal static class Landmarks
             switch (kind)
             {
                 case "entry": Arch(); break;
+                case "stairs": Stairs(); break;
+                case "rope": Rope(); break;
+                case "hole": Hole(); break;
+                case "pit": Pit(); break;
                 case "fight": Mirror(Sword); Sword(); break;
                 case "cache": Chest(); break;
                 case "spring": Fountain(); break;
@@ -213,6 +207,73 @@ internal static class Landmarks
                     break;
                 default: Scroll(); break;
             }
+        }
+
+        private void Stairs()
+        {
+            // Opposing arrows distinguish a return route from a one-way drop.
+            Shape(Slate,4, 9,89, 10,72, 32,72, 32,57, 53,57, 53,42, 73,42, 73,26, 91,26, 91,89);
+            for(int i=0;i<4;i++)
+            {
+                int x=10+i*21, y=72-i*15;
+                Shape(Sand,3, x,y, x+18,y, x+23,y-5, x+6,y-5);
+                Line(Paper,3, x+3,y, x+17,y);
+                Line(Stone,3, x+4,y+5, x+4,y+12);
+            }
+            Shape(Mint,4, 8,47, 34,21, 23,11, 58,8, 55,42, 45,32, 19,58);
+            Line(Shine,3, 15,46, 37,23);
+            Shape(Gold,4, 47,87, 49,57, 58,67, 80,45, 91,56, 69,78, 78,87);
+            Line(Paper,3, 61,70, 80,51);
+        }
+
+        private void Rope()
+        {
+            Shape(Rust,5, 10,14, 85,10, 91,23, 13,28);
+            Line(Brass,4, 16,18, 78,14);
+            Oval(Stone,3, 20,21, 3,3);
+            Oval(Stone,3, 77,18, 3,3);
+            // Short diagonal strands run across the hemp and its hitch.
+            Line(Ink,20, 39,18, 38,47, 30,66, 34,84);
+            Line(Brass,15, 39,18, 38,47, 30,66, 34,84);
+            for(int y=32;y<=76;y+=8)
+            {
+                int x=Math.Clamp(38-(y-47)/2,30,38);
+                Line(Gold,5, x-4,y+1, x+5,y-3);
+                Line(Rust,2, x-4,y+5, x+6,y);
+            }
+            Shape(Gold,4, 28,10, 45,7, 53,25, 36,31);
+            Line(Paper,4, 35,12, 41,25);
+            Shape(Brass,4, 20,79, 42,74, 45,85, 25,92);
+            Line(Gold,4, 24,82, 39,78);
+            Shape(Mint,4, 62,37, 78,36, 78,59, 93,58, 71,86, 49,61, 63,60);
+            Line(Shine,3, 67,42, 67,63);
+        }
+
+        private void Hole()
+        {
+            Oval(Slate,5, 50,71, 43,20);
+            Oval(Stone,4, 50,64, 43,19);
+            Oval(Ink,4, 50,65, 33,12);
+            Line(Paper,3, 12,63, 19,56, 30,53);
+            Line(Paper,3, 69,77, 81,73, 87,67);
+            Line(Slate,3, 25,73, 19,78);
+            Line(Slate,3, 50,79, 48,86);
+            Shape(Aqua,4, 15,57, 9,43, 22,47, 32,38, 30,52);
+            Shape(Mint,5, 43,10, 61,10, 61,37, 78,36, 51,68, 25,37, 43,37);
+            Line(Shine,4, 48,15, 48,41, 38,42);
+            Gleam(82,25,10,Gold);
+        }
+
+        private void Pit()
+        {
+            Shape(Scarlet,4, 5,74, 25,66, 39,70, 56,65, 70,67, 95,61, 83,79, 61,83, 50,92, 29,84, 9,87);
+            Shape(Ink,2, 13,77, 28,71, 42,77, 54,69, 72,73, 88,67, 78,77, 57,79, 50,87, 30,80, 15,82);
+            Line(Coral,3, 8,70, 23,63, 15,56);
+            Line(Coral,3, 75,62, 87,57, 84,49);
+            Shape(Scarlet,5, 49,6, 84,62, 15,62);
+            Line(Gold,3, 24,55, 49,14, 74,55, 24,55);
+            Line(Paper,9, 49,27, 49,40);
+            Oval(Shine,0, 49,49, 3.8f,3.8f);
         }
 
         private void Bedroll()

@@ -7,7 +7,22 @@ namespace Bellfall;
 internal sealed class Art : IDisposable
 {
     private readonly Dictionary<string,Bitmap> images = [];
-    public Bitmap this[string key] => images[key];
+    long sourceBytes;
+    bool disposed;
+
+    internal Landmarks Landmarks { get; } = new();
+    internal SkillArt Skills { get; } = new();
+    internal int Count => images.Count + Landmarks.Count + Skills.Count;
+    internal long PixelBytes => sourceBytes + Landmarks.PixelBytes + Skills.PixelBytes;
+
+    public Bitmap this[string key]
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return images[key];
+        }
+    }
 
     public static Bitmap Surface(int w, int h) => new(w,h,PixelFormat.Format32bppPArgb);
 
@@ -17,31 +32,70 @@ internal sealed class Art : IDisposable
             ?? throw new InvalidDataException($"缺少插画 {name}");
         using var png = new Bitmap(data);
         var result = Surface(png.Width,png.Height);
-        using var canvas = Graphics.FromImage(result);
-        canvas.DrawImageUnscaled(png,0,0);
-        return result;
+        try
+        {
+            using var canvas = Graphics.FromImage(result);
+            canvas.DrawImageUnscaled(png,0,0);
+            return result;
+        }
+        catch
+        {
+            result.Dispose();
+            throw;
+        }
     }
 
     public Art()
     {
+        try { LoadImages(); }
+        catch
+        {
+            Dispose();
+            throw;
+        }
+    }
+
+    // Transfer ownership before drawing. If any later step fails the
+    // constructor releases the partially populated collection.
+    Bitmap Own(string key, Bitmap image)
+    {
+        try
+        {
+            long bytes = 4L * image.Width * image.Height;
+            images.Add(key,image);
+            sourceBytes += bytes;
+            return image;
+        }
+        catch
+        {
+            image.Dispose();
+            throw;
+        }
+    }
+
+    void LoadImages()
+    {
+        // Extend the edge pixels through the bicubic filter. A transparent
+        // border at a tiled wall seam would blend a sliver of the last frame.
+        using var edges=new ImageAttributes();
+        edges.SetWrapMode(WrapMode.TileFlipXY);
         foreach (var scene in new[]{"inn","cave","hall"})
         {
             using var source = Load(scene);
-            // Fit the full crescent and the doorstep above the inn's command strip.
-            int height = scene=="inn" ? 750 : 810;
+            int height = 810;
             int width = scene=="hall" ? 1620 : 1440;
-            var bg = images[scene] = Surface(width,height);
+            var bg = Own(scene,Surface(width,height));
             using var g = Graphics.FromImage(bg);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
-            g.DrawImage(source,new Rectangle(0,0,width,height));
+            g.DrawImage(source,new Rectangle(0,0,width,height),0,0,source.Width,source.Height,GraphicsUnit.Pixel,edges);
             if(scene=="hall")
             {
-                var reverse=images["hall-reverse"]=(Bitmap)bg.Clone();
+                var reverse=Own("hall-reverse",(Bitmap)bg.Clone());
                 reverse.RotateFlip(RotateFlipType.RotateNoneFlipX);
             }
         }
-        images["rubble"]=Roadside();
-        images["glow"]=LanternGlow();
+        Roadside();
+        LanternGlow();
         using var team = Load("party");
         using var foes = Load("foes");
         Sprite(team,"knight",   new(29,26,542,599),  new(145,59,323,323));
@@ -74,9 +128,9 @@ internal sealed class Art : IDisposable
         FoeSheet("dodge",new(23,47,626,556),new(680,155,514,407),new(34,680,568,508),new(583,627,651,526));
     }
 
-    static Bitmap LanternGlow()
+    void LanternGlow()
     {
-        var image=Surface(640,384);
+        var image=Own("glow",Surface(640,384));
         using var canvas=Graphics.FromImage(image);
         using var circle=new GraphicsPath();
         circle.AddEllipse(0,0,image.Width,image.Height);
@@ -85,13 +139,12 @@ internal sealed class Art : IDisposable
             SurroundColors=[Color.FromArgb(0,255,170,85)]
         };
         canvas.FillPath(light,circle);
-        return image;
     }
 
     // A fixed ink silhouette moves past the camera faster than the far wall.
-    static Bitmap Roadside()
+    void Roadside()
     {
-        var image=Surface(1680,50);
+        var image=Own("rubble",Surface(1680,50));
         using var canvas=Graphics.FromImage(image);
         canvas.SmoothingMode=SmoothingMode.AntiAlias;
         using var stone=new SolidBrush(Color.FromArgb(255,23,21,34));
@@ -111,7 +164,6 @@ internal sealed class Art : IDisposable
                 canvas.DrawLines(rim,edge);
             }
         }
-        return image;
     }
 
     void TeamSheet(string pose,Rectangle knight,Rectangle dragon,Rectangle crossbow,Rectangle priest)
@@ -137,7 +189,7 @@ internal sealed class Art : IDisposable
 
     void Body(Bitmap atlas, string kind, Rectangle r, Point[]? clip = null)
     {
-        var body = images[kind] = Surface(r.Width,r.Height);
+        var body = Own(kind,Surface(r.Width,r.Height));
         using var g = Graphics.FromImage(body);
         g.TranslateTransform(-r.X,-r.Y);
         if (clip != null)
@@ -152,7 +204,7 @@ internal sealed class Art : IDisposable
     void Sprite(Bitmap atlas, string kind, Rectangle r, Rectangle portrait, Point[]? clip = null)
     {
         Body(atlas,kind,r,clip);
-        var head = images[kind+"-face"] = Surface(192,192);
+        var head = Own(kind+"-face",Surface(192,192));
         using var p = Graphics.FromImage(head);
         p.InterpolationMode = InterpolationMode.HighQualityBicubic;
         p.DrawImage(atlas,new Rectangle(0,0,192,192),portrait,GraphicsUnit.Pixel);
@@ -160,6 +212,12 @@ internal sealed class Art : IDisposable
 
     public void Dispose()
     {
+        if (disposed) return;
+        disposed = true;
+        Landmarks.Dispose();
+        Skills.Dispose();
         foreach (var b in images.Values) b.Dispose();
+        images.Clear();
+        sourceBytes = 0;
     }
 }

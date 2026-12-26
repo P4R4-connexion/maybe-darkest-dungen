@@ -26,16 +26,20 @@ internal static class Walkthrough
                 File.AppendAllText(log,"OK  "+s+Environment.NewLine);
             }
             void Click(int x,int y)=>ui.Click(new(x,y));
-            void StartWalk(int next,bool full=false)
+            void Settle()
             {
-                ui.Click(Storybook.RoomCenter(next,full));
-                Check(game.Scene==Scene.Corridor && game.Destination==next,
-                    (full?"大地图":"小地图")+"选路至"+Expedition.Rooms[next].Title);
+                if(!ui.Transitioning) throw new InvalidOperationException("场景切换缺少过场");
+                Elapse(Storybook.TransitionMs);
             }
-            void Room(int next,bool full=false)
+            void StartWalk(int next)
+            {
+                SelectRoute(ui,next); Settle();
+                Check(game.Scene==Scene.Corridor && game.Destination==next,"本层地图选路至"+Expedition.Rooms[next].Title);
+            }
+            void Room(int next)
             {
                 int from=game.Here;
-                StartWalk(next,full);
+                StartWalk(next);
                 FinishRoad();
                 Check(game.Scene!=Scene.Corridor && game.Here==next && game.Traversed(from,next),
                     "走廊抵达"+game.Place.Title);
@@ -49,7 +53,7 @@ internal static class Walkthrough
                 ui.Release(Keys.D);
                 Check(game.Scene==Scene.Corridor && game.Position==road.End && game.TravelTurns==turns+road.Length,
                     "长按可经过路上物件，每个地图小格结算一次，门前等候");
-                ui.Key(Keys.W);
+                ui.Key(Keys.W); Settle();
             }
             void FirstChoice(int next)
             {
@@ -83,7 +87,7 @@ internal static class Walkthrough
                 }
                 Check(game.Scene==Scene.Spoils,"胜利结算");
             }
-            File.WriteAllText(log,"Bellfall 0.4.1"+Environment.NewLine);
+            File.WriteAllText(log,"Bellfall 0.6.1"+Environment.NewLine);
             using (var window=new GameWindow())
             {
                 window.ClientSize=new Size(1024,660);
@@ -91,22 +95,31 @@ internal static class Walkthrough
                 window.DrawToBitmap(preview,window.ClientRectangle);
                 var center=preview.GetPixel(512,330);
                 Check(center.A==255 && center!=window.BackColor,"窗口缩放绘制");
+                window.CheckScaledInput(Check);
             }
-            Check(game.Team.Single(u=>u.Kind=="knight").Name=="玩家","剑盾士名称为玩家");
+            Check(game.Team.Count==0 && game.Roster.Single(u=>u.Kind=="knight").Name=="玩家","城镇中保留名册，没有冒险队形");
             Shot("inn");
-            Click(817,538); Shot("formation");
-            Click(636,544);
-            Check(game.Team[0].Kind=="dragon","交换前排");
-            Click(817,538); Click(636,544);
-            Click(1289,685);
+            using var townFrame=(Bitmap)ui.Draw().Clone();
+            Click(1050,530); Shot("tavern");
+            Click(254,354);
             Check(game.Purse==33 && game.Bottles==3,"药剂交易");
-            Click(1120,743);
-            Check(game.Scene==Scene.Map,"据点进入迷宫");
-            Check(game.CampKits==1 && !game.Known(15),"入场获得扎营用品，远处房间尚未侦察");
+            Click(372,599);
+            Check(game.Scene==Scene.Map && game.Team.Count==4,"出发后从名册建立本趟队伍");
+            void SwapFront()
+            {
+                ui.Click(new(735,339)); ui.DragPointer(new(559,340)); ui.EndPointer(ui.Mouse);
+            }
+            SwapFront(); Shot("formation");
+            Check(game.Team[0].Kind=="dragon" && game.Roster[0].Kind=="knight" && game.TravelTurns==0,
+                "房内拖动队员交换站位，不更改名册或推进回合");
+            SwapFront();
+            ui.Click(new(735,339)); ui.EndPointer(ui.Mouse);
+            Check(game.CampKits==1 && !game.Known(10),"入场获得扎营用品，远处普通房间尚未侦察");
             Shot("map");
-            Click(284,751); ui.Key(Keys.Enter);
+            Click(532,641); ui.Key(Keys.Enter);
             Check(game.CampKits==1 && game.Scene==Scene.Map,"入口全队满血，查看扎营不会浪费用品");
             ui.Key(Keys.Escape);
+            VerifyRoomControls(ui,Elapse,Check,Shot);
             StartWalk(1);
             const int forward=Storybook.ForwardMs, backward=Storybook.BackwardMs, tile=Corridor.Span;
             Elapse(5000);
@@ -114,6 +127,9 @@ internal static class Walkthrough
             Shot("entrance");
             Click(191,293);
             Check(game.Scene==Scene.Corridor && game.Position==0,"入口前点队尾角色不会误触返回门");
+            Check(ui.Selected==game.Team[3],"走廊点选队员");
+            ui.Key(Keys.E);
+            Check(ui.Selected==game.Team[0] && game.Position==0 && game.Scene==Scene.Corridor,"E 切人不触发来路门");
             Click(686,293);
             ui.Key(Keys.Right);
             now+=forward/10;
@@ -148,13 +164,16 @@ internal static class Walkthrough
             Shot("hallway");
             ui.Key(Keys.M);
             Shot("passage-map");
-            ui.Key(Keys.W); Click(720,395); ui.Key(Keys.A); Elapse(backward);
-            ui.Key(Keys.Escape);
+            SelectRoute(ui,4);
+            ui.Key(Keys.E); ui.Key(Keys.Q);
+            Click(870,569); Click(992,569); Click(740,569);
             Check(game.Position==Corridor.Center(1) && game.LightTurns==0 && game.Destination==1,
-                "走廊大地图只读，不会切换路线或调查物件");
+                "沿途点图、切标签和切人不改路线，不调查物件");
             Click(1083,346); ui.Release(Keys.LButton);
             Check(game.LightTurns==4 && game.TravelTurns==1,"点击场景中的提灯，调查本身不消耗回合");
             Shot("lantern");
+            RenderBenchmark.VerifyCache(ui);
+            Check(true,"提灯拾取后小地图与完整重绘像素一致");
             ui.Key(Keys.Space); ui.Key(Keys.Enter);
             Check(game.Position==Corridor.Center(1) && game.TravelTurns==1,"已用物件不可重复领取，空格和回车不跳过道路");
             ui.Key(Keys.D);
@@ -180,7 +199,7 @@ internal static class Walkthrough
             ui.Release(Keys.A);
             Check(game.Position==0 && game.Scene==Scene.Corridor && game.TravelTurns==10 && game.LightTurns==0,
                 "完整后退也按四格结算，退到来路等候交互");
-            Click(157,125); ui.Release(Keys.LButton);
+            Click(157,125); ui.Release(Keys.LButton); Settle();
             Check(game.Scene==Scene.Map && game.Destination<0 && game.Here==0 &&
                 !game.Traversed(0,1) && game.Visited.Count==1,"点击起点门折返门厅");
             Room(1); Shot("battle");
@@ -206,21 +225,21 @@ internal static class Walkthrough
             Check(game.CanCamp,"战斗后可扎营");
             var hp=game.Team.Select(u=>u.Hp).ToArray();
             ui.Key(Keys.B); Shot("bag");
-            Click(910,625); Shot("camp");
+            void ClickCamp() { ui.Click(Storybook.BagCenter(1)); ui.EndPointer(ui.Mouse); }
+            ClickCamp(); Shot("camp");
             ui.Key(Keys.Escape);
             Check(game.CampKits==1 && hp.SequenceEqual(game.Team.Select(u=>u.Hp)),
                 "取消扎营保留用品和原生命值");
-            Click(910,625); ui.Key(Keys.Enter);
+            ClickCamp(); ui.Key(Keys.Enter);
             Check(game.CampKits==0 && game.Team.Select((u,i)=>u.Hp==
                 (hp[i]>0?Math.Min(hp[i]+Expedition.CampHeal,u.MaxHp):0)).All(v=>v),
                 "确认扎营消耗一份用品，按生命上限治疗所有存活队员");
             ui.Key(Keys.B);
             // Take the workshop supplies along to test camping after the final fight.
-            ui.Key(Keys.S);
-            Check(game.Scene==Scene.Corridor && game.Destination==0,"方向键位折返门厅");
-            FinishRoad();
+            Room(0);
             Check(game.Scene==Scene.Map && game.Here==0,"手动折返门厅");
-            Click(830,687);
+            var a=ui.MapRoomCenter(0);var b=ui.MapRoomCenter(2);
+            ui.Click(new((a.X+b.X)/2,(a.Y+b.Y)/2)); ui.EndPointer(ui.Mouse); Settle();
             Check(game.Scene==Scene.Corridor && game.Destination==2,"点击相邻走廊前进");
             FinishRoad();
             Room(6); Click(885,523);
@@ -232,9 +251,44 @@ internal static class Walkthrough
             Check(game.HasKey && Enumerable.Range(0,Expedition.Rooms.Length).All(game.Known),
                 "守钟人小屋取得铜钥匙和地牢图");
             ui.Key(Keys.M); Shot("floorplan");
-            Room(7,full:true); Win();
+            Room(7); Win();
             ui.Key(Keys.Enter); Room(9);
-            Check(game.Scene==Scene.Map && game.Visited.Contains(9),"宝藏房自动结算");
+            Check(game.Scene==Scene.Map && game.Visited.Contains(9) && game.Place.Kind==RoomKind.Passage,
+                "藏书室本趟是通道房，进房不自动换层");
+            Shot("stairs");
+            int beforeDepth=game.TravelTurns;
+            int beforeLoot=game.Loot, beforeGear=game.Finds;
+            var selected=ui.Selected;
+            ui.Key(Keys.E); ui.Key(Keys.W); Elapse(1200); ui.Release(Keys.W);
+            Check(game.Here==9 && ui.Selected!=selected && game.Scene==Scene.Map && game.TravelTurns==beforeDepth,
+                "在石梯房按 E 只切人，按 W 不换层");
+            Click(870,569); Shot("depth");
+            float angle=ui.DepthAngle;
+            float slope=ui.DepthSlope;
+            Click(1021,694); ui.DragPointer(new(1021,656)); ui.EndPointer(ui.Mouse);
+            Check(ui.DepthSlope>slope && ui.DepthAngle==angle,"总览竖拖调整俯角，不改变方位");
+            Click(1380,568);
+            Click(1021,694); ui.DragPointer(new(1169,656)); ui.EndPointer(ui.Mouse);
+            Shot("depth-rotated");
+            Check(ui.DepthAngle!=angle && game.Here==9 && game.Scene==Scene.Map,"拖动总览只改变视角");
+            Click(1380,568);
+            Check(ui.DepthAngle==angle,"复位立体总览");
+            void Stairs()
+            {
+                Click(1046,132); Settle();
+            }
+            ui.Key(Keys.M); Stairs();
+            Check(game.Here==16 && game.Scene==Scene.Map && game.Floor==1 && game.Traversed(9,16),
+                "点击藏书室石梯，过场后进入第二层");
+            Shot("floor-b2");
+            Room(26); Room(24);
+            Stairs();
+            Check(game.Floor==2 && game.Here==35 && game.Scene==Scene.Map,"点击石梯进入第三层");
+            Shot("floor-b3");
+            Stairs(); Room(26); Room(16); Stairs();
+            Check(game.Here==9 && game.HasKey && game.TravelTurns==beforeDepth+16 &&
+                game.Loot==beforeLoot && game.Finds==beforeGear && game.Traversed(24,35) &&
+                game.Visited.Contains(35),"三层往返只计水平移动，保留钥匙、奖励和下层进度");
             FirstChoice(12);
             Shot("route");
             Room(11); Shot("boss");
@@ -248,18 +302,28 @@ internal static class Walkthrough
                 "首领房扎营治疗并消耗备用营具");
             int loot=game.Loot,purse=game.Purse;
             ui.Key(Keys.Escape); ui.Key(Keys.Enter);
-            Check(game.Scene==Scene.Home && loot>0 && game.Loot==loot && game.Purse==purse+loot,
+            Check(game.Scene==Scene.Inn && loot>0 && game.Loot==0 && game.Purse==purse+loot,
                 "携钟舌和完整战利品返回酒馆");
             Shot("home");
+            bool PlainTown()
+            {
+                var current=ui.Draw();
+                for(int y=0;y<810;y+=11)
+                    for(int x=0;x<1440;x+=13)
+                        if(current.GetPixel(x,y)!=townFrame.GetPixel(x,y)) return false;
+                return game.Team.Count==0 && game.BagUsed==0;
+            }
+            Check(PlainTown() && game.Victories==1,"通关返镇后直接回到纯小镇场景，无结算、队形或背包");
+            Click(1050,534); Shot("town-services"); ui.Key(Keys.Escape);
+            Check(PlainTown(),"点击小镇主动打开酒馆，关闭后只保留场景");
             ui.Key(Keys.Enter);
-            Check(game.Scene==Scene.Inn && game.Victories==1,"通关返回据点");
-            ui.Key(Keys.Enter);
-            Check(game.CampKits==1 && !game.HasKey && !game.HasClapper && !game.Known(15),
+            Check(game.CampKits==1 && !game.HasKey && !game.HasClapper && !game.Known(10),
                 "再次出发重置补给、钥匙和侦察进度");
             Room(2); Room(0); Room(1);
+            int balance=game.Purse;
             Click(1311,40); Shot("retreat"); ui.Key(Keys.Enter);
-            Check(game.Scene==Scene.Home && game.Loot==10,"战中撤退");
-            ui.Key(Keys.Enter); ui.Key(Keys.Enter);
+            Check(game.Scene==Scene.Inn && game.Purse==balance+10 && PlainTown(),"战中撤退结算一半金币，自动回到纯小镇场景");
+            ui.Key(Keys.Enter);
             game.Team[0].Hp=1;
             Room(1);
             for(int turns=0;turns<120 && game.Scene==Scene.Fight;turns++)
@@ -277,15 +341,143 @@ internal static class Walkthrough
             VerifyActions(folder,Check);
             VerifyGear(folder,Check);
             VerifyLongRoad(folder,Check);
+            VerifyDrops(folder,Check);
             return 0;
         }
         catch(Exception e) { File.AppendAllText(log,e.ToString()); return 1; }
     }
 
+    static void VerifyRoomControls(Storybook ui,Action<int> elapse,Action<bool,string> check,Action<string> shot)
+    {
+        var game=ui.Run;
+        var actor=game.Team[0];
+        var start=ui.RoomLead;
+        actor.Poison=3; actor.Bleed=2;
+        int hp=actor.Hp;
+        ui.Click(new(start.X-176,320)); ui.EndPointer(ui.Mouse);
+        check(ui.Selected==game.Team[1],"房内点击角色选中队员");
+        ui.Key(Keys.Q);
+        check(ui.Selected==actor,"Q 向前切换队员");
+        ui.Key(Keys.D); ui.Key(Keys.S); elapse(800);
+        check(ui.RoomLead.X>start.X && ui.RoomLead.Y>start.Y,"房间内可以同时横向移动和靠近前景");
+        shot("room-walk");
+        ui.Release(Keys.S); ui.Release(Keys.D);
+        var stopped=ui.RoomLead;
+        elapse(5000);
+        check(ui.RoomLead==stopped,"松开方向键后队伍停在房内原处");
+        foreach(var key in new[]{Keys.Up,Keys.Left,Keys.Down,Keys.Right,Keys.A,Keys.W})
+        {
+            ui.Key(key); elapse(6000); ui.Release(key);
+        }
+        float left=ui.RoomLead.X;
+        ui.Click(new(1350,350)); elapse(500); ui.EndPointer(ui.Mouse);
+        check(ui.RoomLead.X>left && game.Scene==Scene.Map && game.Here==0 && game.Destination<0 &&
+            game.TravelTurns==0 && actor.Hp==hp && actor.Poison==3 && actor.Bleed==2,
+            "房内走到各个边界与按住地面移动均不选路、不推进回合或结算伤势");
+        actor.Poison=actor.Bleed=0;
+        var from=ui.MapRoomCenter(1);
+        var to=new PointF(from.X+61,from.Y+24);
+        ui.Click(from);
+        check(game.Scene==Scene.Map,"按下地图房间时暂不选路");
+        ui.DragPointer(to); ui.EndPointer(to);
+        check(game.Scene==Scene.Map && ui.MapRoomCenter(1)==to,"从相邻房间起拖会平移地图，松手不进走廊");
+        ui.Click(to); ui.CancelPointer(); ui.EndPointer(to);
+        check(game.Scene==Scene.Map,"失焦取消地图点击");
+        ui.WheelAt(to,120);
+        check(ui.MapRoomCenter(1)==to && ui.MapRoomCenter(0).Y>to.Y+52,"滚轮以指针为中心缩放本层地图");
+        shot("map-zoom");
+        RenderBenchmark.VerifyCache(ui);
+        check(true,"地图平移和缩放后缓存与完整重绘像素一致");
+        ui.Key(Keys.M);
+        check(ui.MapRoomCenter(1)==from,"复位本层地图");
+        SelectRoute(ui,1);
+        check(ui.Transitioning && game.Scene==Scene.Corridor,"进走廊启动过场");
+        ui.Key(Keys.W); ui.Key(Keys.D); ui.Click(new(157,125));
+        elapse(105); shot("fade-out");
+        elapse(119);
+        var frame=ui.Draw();
+        check(frame.GetPixel(500,400)==frame.GetPixel(980,300) && frame.GetPixel(500,400).R<20,
+            "过场中点完全变暗");
+        elapse(120); shot("fade-in");
+        elapse(Storybook.TransitionMs-344); elapse(1200);
+        check(!ui.Transitioning && game.Scene==Scene.Corridor && game.Position==0,
+            "淡入结束，过场期间的鼠标和方向键不会穿透或续走");
+        ui.Key(Keys.W);
+        check(ui.Transitioning && game.Scene==Scene.Map,"走廊折返房间启动过场");
+        elapse(Storybook.TransitionMs);
+    }
+
+    static void SelectRoute(Storybook ui,int id)
+    {
+        ui.Click(ui.MapRoomCenter(id));
+        ui.EndPointer(ui.Mouse);
+    }
+
+    static void VerifyDrops(string folder,Action<bool,string> check)
+    {
+        const int forward=Storybook.ForwardMs;
+        foreach(var (direction,feature) in new[]{(Keys.D,Feature.Rope),(Keys.A,Feature.Hole)})
+        {
+            string name=feature==Feature.Rope?"绳索":"孔洞";
+            long now=0;
+            using var ui=new Storybook(()=>now,seed:5);
+            var game=ui.Run;
+            ui.Key(Keys.Enter); SelectRoute(ui,direction==Keys.D?4:2); now+=Storybook.TransitionMs; ui.Tick();
+            ui.Key(Keys.D); now+=forward/2; ui.Tick();
+            check(game.Nearby==feature && game.Floor==0,$"经过{name}不自动下行");
+            ui.Draw().Save(Path.Combine(folder,feature==Feature.Rope?"rope.png":"hole.png"),ImageFormat.Png);
+            int to=game.CellAt(0).LandingId;
+            if(feature==Feature.Rope) ui.Key(Keys.W);
+            else ui.Click(new(1083,341));
+            check(ui.Transitioning,$"{name}触发换层过场");
+            now+=9999; ui.Tick(); ui.Release(Keys.D);
+            check(game.Here==to && game.Floor==1 && game.Place.Kind==RoomKind.Landing &&
+                game.Road==null && game.Scene==Scene.Map && game.TravelTurns==0,
+                $"从{name}主动下行后停在安全落点，长按不会续走");
+        }
+        {
+            long now=0;
+            using var ui=new Storybook(()=>now,seed:7);
+            var game=ui.Run;
+            void Settle() { now+=Storybook.TransitionMs; ui.Tick(); }
+            ui.Key(Keys.Enter); SelectRoute(ui,2); Settle();
+            ui.Key(Keys.D); now+=4*forward; ui.Release(Keys.D); ui.Key(Keys.W); Settle();
+            check(game.Here==2 && game.Finds==1 && game.Loot==20,"未成为通道的旧货仓保留宝藏");
+            SelectRoute(ui,6); Settle(); ui.Key(Keys.D); now+=forward*5/4; ui.Tick();
+            ui.Key(Keys.W);
+            check(game.Scene==Scene.Corridor && game.CellAt(1).Feature==Feature.Pit &&
+                game.Nearby==Feature.Empty,"陷阱有预警且不可主动调查");
+            ui.Draw().Save(Path.Combine(folder,"pit.png"),ImageFormat.Png);
+            now+=8*forward;
+            ui.Key(Keys.M); ui.Release(Keys.D);
+            check(ui.Transitioning && game.Here==18 && game.Position==0 && game.Road==null &&
+                game.Scene==Scene.Map && game.TravelTurns==6 && !game.Traversed(2,6) &&
+                game.Known(29) && game.Loot==20,"掉帧越过陷阱仍立即落地，未贯通原路，可见回程楼梯");
+            Settle(); ui.Draw().Save(Path.Combine(folder,"landing.png"),ImageFormat.Png);
+            ui.Key(Keys.V);
+            ui.Draw().Save(Path.Combine(folder,"depth-fog.png"),ImageFormat.Png);
+            // No pre-cleared rooms. Walk home through the pump floor after
+            // the fall without collecting the key or entering the altar.
+            ui.Key(Keys.Escape);
+            void West()
+            {
+                SelectRoute(ui,game.Here==18?19:29); Settle();
+                ui.Key(Keys.D); now+=4*forward; ui.Release(Keys.D);
+                ui.Key(Keys.W); Settle();
+            }
+            West();
+            check(game.Here==19 && game.Scene==Scene.Event,"从蓄水池走到工匠间，正常触发下层奇遇");
+            ui.Key(Keys.D1); West(); ui.Click(new(1046,132)); Settle();
+            check(game.Floor==0 && game.Here==13 && game.CampKits==2 && !game.HasKey &&
+                game.Traversed(29,13) && !game.Traversed(2,6) && game.ChartedCell(2,6,1)!.Used,
+                "陷落后经新路线返回第一层，保留营具和已耗尽的陷阱，不误发任务物品");
+        }
+    }
+
     static void VerifyLongRoad(string folder,Action<bool,string> check)
     {
         long now=0;
-        using var ui=new Storybook(()=>now,seed:0);
+        using var ui=new Storybook(()=>now,seed:17);
         var game=ui.Run;
         void Elapse(int ms) { now+=ms; ui.Tick(); }
         void Shot(string name) => ui.Draw().Save(Path.Combine(folder,name+".png"),ImageFormat.Png);
@@ -299,7 +491,7 @@ internal static class Walkthrough
             game.Interact();
         }
         int turns=game.TravelTurns;
-        ui.Key(Keys.D); ui.Release(Keys.D);
+        SelectRoute(ui,15);
         Elapse(2000);
         check(game.Here==14 && game.Destination==15 && game.Road?.Length==8 && game.Position==0,
             "向右选择封存库，选房动作不会沿着八格长廊自动行走");
@@ -319,7 +511,7 @@ internal static class Walkthrough
         Elapse(Storybook.ForwardMs);
         ui.Release(Keys.D);
         check(game.Position==Corridor.Center(2) && game.TravelTurns==turns+2 && game.Nearby==Feature.Satchel,
-            "移动中展开地图原地暂停，收起后等待新的方向输入");
+            "移动中操作地图停步，等待新的方向输入");
         ui.Key(Keys.W);
         ui.Key(Keys.D); Elapse(Storybook.ForwardMs*3+400);
         ui.Release(Keys.D);
@@ -334,7 +526,7 @@ internal static class Walkthrough
             "八个地图小格恰好消耗八回合，不自动领取宝藏");
         ui.Key(Keys.W);
         check(game.Here==15 && game.Traversed(14,15) && game.Finds==2,"W 开门才发放封存库奖励");
-        ui.Key(Keys.A); ui.Release(Keys.A);
+        Elapse(Storybook.TransitionMs); SelectRoute(ui,14); Elapse(Storybook.TransitionMs);
         ui.Key(Keys.D); Elapse(Storybook.ForwardMs*3/2); ui.Release(Keys.D);
         check(game.Here==15 && game.Destination==14 && game.Nearby==Feature.Satchel && game.CellAt(5).Used,
             "地图向左选原路，场景仍向右前进，路格、物件与调查记录反向对应");
@@ -345,8 +537,18 @@ internal static class Walkthrough
         long now=0;
         using var ui=new Storybook(()=>now,seed:0);
         var game=ui.Run;
-        var first=game.Team[0];var second=game.Team[1];
-        void Click(int x,int y) { ui.Click(new(x,y)); ui.Release(Keys.LButton); }
+        var first=game.Roster[0];var second=game.Roster[1];
+        void Click(int x,int y) { ui.Click(new(x,y)); ui.EndPointer(ui.Mouse); }
+        void Drag(PointF from,PointF to)
+        {
+            ui.Click(from); ui.DragPointer(to); ui.EndPointer(to);
+        }
+        void Settle() { now+=Storybook.TransitionMs; ui.Tick(); }
+        void StartRoad(int next)
+        {
+            ui.Click(ui.MapRoomCenter(next)); ui.EndPointer(ui.Mouse); Settle();
+            check(game.Scene==Scene.Corridor && game.Destination==next,"装备流程选路至"+game.RoomAt(next).Title);
+        }
         void Shot(string name,int x=-1,int y=-1)
         {
             ui.Mouse=new(x,y);
@@ -356,41 +558,132 @@ internal static class Walkthrough
         {
             ui.Key(Keys.D); now+=ms; ui.Tick(); ui.Release(Keys.D);
         }
-        Click(980,48);
+        check(game.Scene==Scene.Inn && game.Team.Count==0,"小镇整备时尚未创建出发队伍");
+        ui.Key(Keys.I);
         Shot("equipment",1080,263);
         Click(1090,265);
-        check(first.Accuracy==88 && first.Slot(0).Item?.Name=="破阵重刃","酒馆更换武器，增伤和精准惩罚同时生效");
-        Click(560,552);
-        Click(1040,357);
-        check(first.MaxHp==41 && first.Hp==41,"饰品二穿戴琥珀吊坠");
-        Shot("charms",1090,453);
+        check(first.Accuracy==88 && first.Slot(0).Item?.Name=="破阵重刃","小镇仓库更换武器，增伤和精准惩罚同时生效");
+        Click(1295,658); Click(975,658); Click(1295,658);
+        Drag(new(1090,265),new(843,715));
+        check(first.Slot(1).Item?.Type==GearType.Armor && first.Slot(0).Item?.Name=="破阵重刃","仓库拖到槽外取消，两个装备槽均不变");
+        Drag(new(1090,265),new(640,504));
+        check(first.Slot(1).Item?.Name=="琥珀吊坠" && first.MaxHp==41 && first.Hp==41,"选中装备一时也能把仓库吊坠直接拖到装备二");
+        Shot("charms",1090,463);
         ui.Key(Keys.I);
-        ui.Key(Keys.Enter);
-        var original=first.Slot(0); var peer=second.Slot(0);
-        ui.Key(Keys.A);
-        Forward(Storybook.ForwardMs*5/2); ui.Key(Keys.W);
-        check(game.Finds==1 && game.Position==Corridor.Center(2),"主动调查走廊行囊获得首件装备");
+        ui.Key(Keys.Enter); Settle();
+        check(game.Team[0]==first && game.Team[1]==second && game.BagUsed==2 &&
+            game.BagAt(0).Kind==PackKind.Potion && game.BagAt(1).Kind==PackKind.Camp,
+            "出发队伍沿用小镇配装，药剂和营具分别占用前两格");
+        var original=first.Slot(0); var pendant=first.Slot(1); var peer=second.Slot(0);
+        StartRoad(2);
+        Forward(Storybook.ForwardMs*3/2); ui.Key(Keys.W);
+        Forward(Storybook.ForwardMs); ui.Key(Keys.W);
+        check(game.Finds==1 && game.Position==Corridor.Center(2) && game.BagAt(2).Kind==PackKind.Equipment,
+            "主动调查走廊行囊，首件装备进入第一个空格");
+        var ring=game.AvailableGear().Single();
         ui.Key(Keys.I);
+        Click(640,300);
         Shot("field-gear",1033,265);
         Click(1033,265);
-        check(first.Slot(2).Temporary!=null && first.MaxHp==38,"途中使用拾取饰品");
-        Click(604,264);Click(1226,177);
+        check(first.Slot(0).Item==ring && first.MaxHp==38 && first.Hp==38 &&
+            game.BagAt(2).Item==original.Item && game.BagUsed==3,"余烬之戒替换武器，原武器回到戒指所在格");
+        Click(640,658);
+        check(first.Slot(0).Item==null && first.MaxHp==41 && first.Hp==38 && game.BagUsed==4 &&
+            game.BagAt(2).Item==original.Item && game.BagAt(3).Item==ring,
+            "详情页卸下戒指后装备槽清空，戒指进入下一空格，生命不补满");
+        Click(1033,265);
+        check(first.Slot(0)==original && first.Hp==38 && game.BagAt(2).Kind==PackKind.Empty && game.BagAt(3).Item==ring,
+            "按格位顺序重穿出发武器，戒指不自动前移");
+        Click(1226,177);
         Shot("exchange",1156,261);
         Click(1156,261);
         check(first.Slot(0)==peer && second.Slot(0)==original,"队员在走廊互换武器");
         ui.Key(Keys.Escape);
-        Forward(Storybook.ForwardMs*2); Click(1210,224);
-        check(game.Scene==Scene.Map && game.Finds==2,"宝藏房装备进入本趟物品栏");
-        ui.Key(Keys.Escape);ui.Key(Keys.Enter);ui.Key(Keys.Enter);
-        check(game.Scene==Scene.Inn && first.Slot(0)==original && second.Slot(0)==peer &&
-            first.Slot(2).Temporary==null && game.AvailableGear().Any(g=>g.Name=="余烬之戒"),
-            "回酒馆恢复出发配置，拾取装备入库");
-        ui.Key(Keys.Enter);ui.Key(Keys.W);Forward(Storybook.ForwardMs*4);ui.Key(Keys.W);
+        Forward(Storybook.ForwardMs*2); ui.Key(Keys.W); Settle();
+        check(game.Scene==Scene.Map && game.Here==2 && game.Finds==2 && game.BagAt(2).Item?.Name=="月蚀之弓" &&
+            game.BagAt(3).Item==ring && game.BagUsed==4,"宝藏房新装备填补空格，既有物品位置不变");
+        int hp=first.Hp;
+        Forward(5000); ui.Key(Keys.A); now+=5000; ui.Release(Keys.A);
+        check(game.LightTurns==1 && game.TravelTurns==4 && hp==first.Hp,
+            "携带灯火进房，往返移动不会消耗灯火、额外回血或结算回合");
+        var bow=game.AvailableGear().Single(g=>g.Name=="月蚀之弓");
+        ui.Key(Keys.B);
+        ui.Key(Keys.Q);
+        check(ui.Selected==game.Team[^1],"背包打开时 Q 从首位循环至末位");
+        ui.Key(Keys.E);
+        check(ui.Selected==first,"背包打开时 E 从末位循环至首位");
+
+        var slots=Enumerable.Range(0,Expedition.BagCapacity).Select(Storybook.BagCenter).ToArray();
+        PointF bowSpot=slots[2], ringSpot=slots[3], left=new(90,660), right=new(231,660);
+        int bottles=game.Bottles,kits=game.CampKits;
+        bool Unchanged()=>first.Slot(0)==peer && first.Slot(1)==pendant && game.BagUsed==4 &&
+            game.BagAt(0).Kind==PackKind.Potion && game.BagAt(1).Kind==PackKind.Camp &&
+            game.BagAt(2).Item==bow && game.BagAt(3).Item==ring;
+        check(slots.Distinct().Count()==20 && slots.GroupBy(p=>p.Y).Select(row=>row.Count()).SequenceEqual([10,10]) &&
+            Enumerable.Range(4,16).All(i=>game.BagAt(i).Kind==PackKind.Empty) && Unchanged(),
+            "背包两排各十格，装备和补给共用固定格位");
+        Drag(slots[0],slots[1]);
+        check(game.BagAt(0).Kind==PackKind.Camp && game.BagAt(1).Kind==PackKind.Potion &&
+            game.Bottles==bottles && game.CampKits==kits && first.Hp==hp,"拖动补给互换位置，不触发用药或扎营");
+        Drag(slots[1],slots[19]);
+        check(game.BagAt(1).Kind==PackKind.Empty && game.BagAt(19).Kind==PackKind.Potion && game.BagUsed==4,
+            "整组药剂拖到第二排末格，原格留空");
+        Drag(slots[19],slots[0]); Drag(slots[19],slots[1]);
+        check(Unchanged() && game.Bottles==bottles && game.CampKits==kits && first.Hp==hp,"补给整理后数量与生命保持不变");
+        Drag(ringSpot,slots[19]); Drag(slots[19],bowSpot);
+        check(game.BagAt(19).Item==bow && game.BagAt(2).Item==ring && game.BagAt(3).Kind==PackKind.Empty,
+            "背包内装备可移入空格或与另一装备换位");
+        Shot("bag-sort");
+        Drag(bowSpot,ringSpot); Drag(slots[19],bowSpot);
+        check(Unchanged(),"手动还原装备格位");
+        Drag(ringSpot,new(511,730));
+        check(Unchanged(),"拖到无效区域不会穿戴或丢失物品");
+        ui.Click(ringSpot); ui.DragPointer(left); ui.Key(Keys.RButton); ui.EndPointer(left);
+        check(Unchanged(),"右键取消拖放，随后松开左键无效");
+        ui.Click(ringSpot); ui.DragPointer(right); ui.CancelPointer(); ui.EndPointer(right);
+        check(Unchanged(),"失焦取消拖放，随后松开左键无效");
+        Drag(left,slots[0]); Drag(slots[1],right);
+        check(Unchanged() && game.Bottles==bottles && game.CampKits==kits,"补给不能与穿戴中的装备直接交换");
+        ui.Click(slots[0]); ui.EndPointer(slots[0]);
+        check(first.Hp==first.MaxHp && game.Bottles==bottles-1 && Unchanged(),"单击背包药剂治疗选中队员，剩余药剂位置不变");
+        Drag(right,slots[19]);
+        check(first.Slot(1).Item==null && game.BagAt(19).Item==pendant.Item && game.BagUsed==5 &&
+            first.Hp==first.MaxHp && first.MaxHp==36,"出发装备可彻底卸下到任一空格，生命随新上限截断");
+        Shot("gear-removed");
+        Drag(slots[19],right);
+        check(Unchanged() && first.Hp==36 && first.MaxHp==41,"重新穿戴吊坠不额外回血");
+        Drag(left,right);
+        check(first.Slot(0)==pendant && first.Slot(1)==peer && game.BagUsed==4,"同一角色的两件穿戴装备可直接互换");
+        Drag(right,left);
+        check(Unchanged() && first.Hp==36,"两槽换回后背包与生命不变");
+        ui.Click(ringSpot); ui.DragPointer(left);
+        Shot("gear-drag",90,660);
+        check(Unchanged(),"拖动中只显示预览，松手前不改变装备");
+        ui.EndPointer(left);
+        check(first.Slot(0).Item==ring && first.Slot(1)==pendant && game.BagAt(2).Item==bow && game.BagAt(3).Item==peer.Item,
+            "戒指放入装备一，原武器换回戒指所在格");
+        Shot("gear-equipped");
+        Drag(left,ringSpot);
+        check(Unchanged(),"从穿戴槽拖到背包已有装备上也能直接互换");
+        Drag(ringSpot,right);
+        check(first.Slot(0)==peer && first.Slot(1).Item==ring && first.MaxHp==33 && first.Hp==33,
+            "同一件余烬之戒也可拖至装备二，生命降至新上限");
+        Drag(bowSpot,left);
+        check(first.Slot(0).Item==bow && first.Slot(1).Item==ring && game.BagAt(2).Item==peer.Item &&
+            game.BagAt(3).Item==pendant.Item && game.BagUsed==4 && !game.AvailableGear().Any(g=>g==ring || g==bow),
+            "两件拾取物可同时穿戴，换下的武器与吊坠保留在来源格");
+        ui.Key(Keys.M);
+        ui.Key(Keys.Escape); ui.Key(Keys.Enter);
+        check(game.Scene==Scene.Inn && game.Team.Count==0 && game.BagUsed==0 && first.Slot(0)==original && second.Slot(0)==peer &&
+            first.Slot(1)==pendant && game.AvailableGear().Count(g=>g==ring)==1 && game.AvailableGear().Count(g=>g==bow)==1,
+            "直接返回小镇，恢复两槽出发配置和队友武器，两件拾取装备各入库一次");
+        ui.Key(Keys.Enter); Settle(); StartRoad(1);
+        Forward(Storybook.ForwardMs*4); ui.Key(Keys.W); Settle();
         ui.Key(Keys.I);
         var acting=game.Fight!.Current;
         Shot("combat-stats");
-        Click(1060,263);ui.Key(Keys.D2);ui.Key(Keys.Escape);
-        check(game.Scene==Scene.Fight && game.Fight.Current==acting && first.Slot(0)==original,
+        Click(1060,263); ui.Key(Keys.E); ui.Key(Keys.Q); ui.Key(Keys.Escape);
+        check(game.Scene==Scene.Fight && game.Fight.Current==acting && first.Slot(0)==original && first.Slot(1)==pendant,
             "战斗中查看属性不改变装备或消耗行动");
     }
 
@@ -440,5 +733,53 @@ internal static class Walkthrough
             ui.Tick(true);
         }
         check(drawn.Count==21,"绘制全部 18 项我方指令及三种普通敌人攻击的出手与接触帧");
+    }
+}
+
+// Exercise the Form's scaled, letterboxed input path as well as Storybook's
+// logical coordinates. No native cursor movement or visible window is needed.
+internal sealed partial class GameWindow
+{
+    internal void CheckScaledInput(Action<bool,string> check)
+    {
+        MouseEventArgs Pointer(PointF point)=>new(MouseButtons.Left,1,
+            viewport.X+(int)Math.Round(point.X*viewport.Width/1440),
+            viewport.Y+(int)Math.Round(point.Y*viewport.Height/810),0);
+        void Press(Keys key)
+        {
+            OnKeyDown(new(key)); OnKeyUp(new(key));
+        }
+        Press(Keys.Enter);
+        var start=game.MapRoomCenter(1);
+        var end=new PointF(start.X+65,start.Y+15);
+        OnMouseDown(Pointer(start));
+        OnMouseMove(Pointer(end));
+        OnMouseUp(Pointer(end));
+        check(game.Run.Scene==Scene.Map && Math.Abs(game.MapRoomCenter(1).X-end.X)<2,
+            "带黑边窗口拖动地图，指针偏移换算正确");
+        OnMouseDown(Pointer(end));
+        OnMouseCaptureChanged(EventArgs.Empty);
+        OnMouseUp(Pointer(end));
+        check(game.Run.Scene==Scene.Map,"窗口丢失鼠标捕获后松手不会选房");
+        Press(Keys.F3);
+        check(stats!=null,"开启窗口绘制统计");
+        Press(Keys.F3);
+        check(stats==null && Text==Title,"关闭统计恢复窗口标题");
+        OnKeyDown(new(Keys.D));
+        check(pulse.Enabled,"房间按下方向键启动更新");
+        OnKeyUp(new(Keys.D));
+        check(!game.Animating,"松开方向键立即结束行走");
+        OnMouseMove(Pointer(start));
+        OnMouseMove(Pointer(end));
+        check(pointerDirty && pulse.Enabled,"同一帧内合并鼠标移动");
+        OnPulse(null,EventArgs.Empty);
+        using var screen=new Bitmap(Width,Height);
+        DrawToBitmap(screen,ClientRectangle);
+        check(hitMapReady && !pointerDirty && paintedPointer==ToCanvas(Pointer(end).Location) && !pulse.Enabled,
+            "指针停止后复用命中区域，静止时停止计时器");
+        OnMouseDown(Pointer(end));
+        OnMouseUp(Pointer(end));
+        check(game.Run.Scene==Scene.Corridor && game.Run.Destination==1 && pulse.Enabled,
+            "窗口实际按下与松开事件选中拖动后的房间");
     }
 }

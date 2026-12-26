@@ -2,46 +2,76 @@ namespace Bellfall;
 
 internal sealed partial class Storybook
 {
+    const int BagColumns=10;
+    internal static PointF BagCenter(int i)=>new(MapArea.X+40+74*(i%BagColumns),MapArea.Y+51+97*(i/BagColumns));
+    static RectangleF BagBox(int i)
+    {
+        var center=BagCenter(i);
+        return new(center.X-34,center.Y-46,68,92);
+    }
+
+    static int BagTarget(PointF p)
+    {
+        for(int i=0;i<Expedition.BagCapacity;i++) if(BagBox(i).Contains(p)) return i;
+        return -1;
+    }
+
+    string PackHint(PackCell cell,Unit u)=>cell.Kind switch
+    {
+        PackKind.Potion=>PotionHint(u),
+        PackKind.Camp=>CampHint,
+        PackKind.Equipment=>GearHint(cell.Item!),
+        _=>""
+    };
+
     void Backpack(Unit u,bool active)
     {
-        var area=new RectangleF(719,507,537,289);
-        Box(area,C(0x211f2c));
-        Text("随身行囊",744,540,24,Cream,true,false,Kai);
-        Text($"药剂  {Run.Bottles} / {Expedition.PackSize}",1122,541,16,Quiet,true);
-        string info="选中一位队员，再点击药剂为其恢复生命";
-        string tip=Run.CanCamp?"非战斗时可在任意房间扎营":Run.CampBlock;
-        void Item(int index,string icon,string title,string count,Action? use,string detail)
+        int used=Run.BagUsed;
+        Text($"已用  {used} / {Expedition.BagCapacity}",1055,569,17,used==Expedition.BagCapacity?Rose:Gold,true);
+        if(Run.HasClapper || Run.HasKey)
         {
-            int x=798+index*126;
-            var r=new RectangleF(x-53,570,106,103);
+            Token(Run.HasClapper?"bell":"key",1212,568,31);
+            Text(Run.HasClapper?"钟舌":"铜钥匙",1233,569,15,Cream,true);
+        }
+        Text(Run.StoredFinds>0?$"待入库 {Run.StoredFinds}":"拖动整理",1320,569,15,Run.StoredFinds>0?Gold:Quiet,true,false,Sans,98);
+        Box(MapArea,C(0x201e2b));
+        for(int i=0;i<Expedition.BagCapacity;i++)
+        {
+            int index=i;
+            var r=BagBox(i);
+            var p=BagCenter(i);
+            var cell=Run.BagAt(i);
             bool over=active && r.Contains(Mouse);
-            if(active && use!=null) Register(r,use);
-            Frame(r,over?Teal:Ink,over?Gold:use!=null?Mint:Sepia,5,false);
-            Token(icon,x,617,77);
-            if(count!="")
+            bool source=held is {Worn:false} && held.Index==i;
+            bool blocked=held is {Worn:true} && cell.Kind is PackKind.Potion or PackKind.Camp;
+            bool empty=cell.Kind==PackKind.Empty;
+            bool valid=over && held!=null && !blocked && !source;
+            Color edge=source?Gold:over && blocked?Rose:valid?Mint:over?Gold:empty?C(0x504859):Sepia;
+            Color fill=valid?Teal:source?C(0x55453f):over?C(0x403849):empty?C(0x292634):C(0x393646);
+            Frame(r,fill,edge,6,false);
+            if(empty)
             {
-                Oval(x+33,654,35,28,Ink);
-                Mid(count,x+33,653,16,Gold,true);
+                Diamond(p.X,p.Y,3.5f,valid?Mint:C(0x514c5e));
+                continue;
             }
-            Mid(title,x,697,17,over?Gold:Chalk,true);
-            if(over) info=detail;
+            if(active) Register(r,()=>HoldPack(cell,index));
+            if(over) fieldHint=PackHint(cell,u);
+            string name;
+            if(cell.Item is { } item)
+            {
+                DrawGearItem(item,p.X,p.Y-10,46);
+                name=item.Name;
+            }
+            else
+            {
+                bool potion=cell.Kind==PackKind.Potion;
+                Token(potion?"potion":"tent",p.X-2,p.Y-12,53);
+                name=potion?"药剂":"营具";
+                Oval(p.X+19,p.Y+5,23,21,Ink,Gold);
+                Mid((potion?Run.Bottles:Run.CampKits).ToString(),p.X+19,p.Y+5,14,Pale,true,Numbers);
+            }
+            Mid(name,p.X,p.Y+27,15,over?Gold:Chalk,true,Sans,61);
         }
-        Item(0,"potion","药剂",Run.Bottles.ToString(),CanDrink(u)?()=>Run.Drink(u):null,
-            Run.Bottles==0?"药剂已用完":CanDrink(u)?$"为{u.Name}恢复最多 {Expedition.Cure} 点生命":$"{u.Name}的生命已满");
-        Item(1,"tent","扎营用品",Run.CampKits.ToString(),HasCampKit?AskCamp:null,
-            $"消耗一份，存活队员各恢复最多 {Expedition.CampHeal} 点生命");
-        Item(2,"coin","战利品",Run.Loot.ToString(),null,"回到酒馆时结算本趟取得的金币");
-        if(Run.HasClapper) Item(3,"bell","钟舌","",null,"已寻回钟舌，可以返回酒馆了");
-        else if(Run.HasKey) Item(3,"key","铜钥匙","",null,"开启沉钟祭坛的大门");
-        else
-        {
-            Frame(new(1123,570,106,103),Ink,Muted,5,false);
-            Mid("?",1176,619,40,Sepia,true,Book);
-            Mid("任务物品",1176,697,17,Sepia,true);
-        }
-        Line(742,721,1233,721,Muted,1.5f);
-        Mid(info,987,745,17,Pale,true,Sans,490);
-        Mid(tip,987,775,16,Run.CanCamp?Mint:Quiet);
     }
 
     void CampDialog()
@@ -74,6 +104,11 @@ internal sealed partial class Storybook
         Mid(Run.Place.Title,720,318,40,Cream,true,Kai);
         Rule(720,367,265,Sepia);
         Mid(evt.Story,720,417,21,Chalk,false,Sans,695);
+        if(!Run.CanTake(evt.First) && !Run.CanTake(evt.Second))
+        {
+            Button(new(523,493,394,66),"背包已满，留下补给",()=>Run.Choose(0),Teal,22);
+            return;
+        }
         void Option(int index, Choice c)
         {
             string effect=c.Reward switch
@@ -84,7 +119,8 @@ internal sealed partial class Storybook
                 Reward.Kit=>$"扎营用品 +{c.Amount}",
                 _=>$"金币 +{c.Amount}"
             };
-            bool enabled=c.Reward!=Reward.Potion||Run.Bottles<Expedition.PackSize;
+            bool enabled=Run.CanTake(c);
+            if(!enabled && effect!="药剂已满") effect="背包已满";
             int x=394+index*350;
             Button(new(x,493,302,66),$"{index+1}    {c.Label}",()=>Run.Choose(index),index==0?Teal:Muted,23,enabled);
             Mid(effect,x+151,596,18,enabled?Gold:Quiet,true);

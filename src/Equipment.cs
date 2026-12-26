@@ -30,31 +30,30 @@ internal sealed class Gear(string name,GearType type,string icon,params Affix[] 
     }
 }
 
-internal readonly record struct GearSlot(Gear? Original,Gear? Temporary=null)
+internal enum PackKind { Empty, Potion, Camp, Equipment }
+internal readonly record struct PackCell(PackKind Kind,Gear? Item=null);
+
+internal readonly record struct GearSlot(Gear? Item)
 {
-    public Gear? Item => Temporary??Original;
-    public static GearType TypeOf(int slot) => slot switch {
-        0=>GearType.Weapon,1=>GearType.Armor,2 or 3=>GearType.Charm,_=>throw new ArgumentOutOfRangeException(nameof(slot)) };
-    public static string Title(int slot) => slot switch {0=>"武器",1=>"防具",2=>"饰品 一",3=>"饰品 二",_=>""};
+    public const int Count=2;
+    public static string Title(int slot) => slot switch {0=>"装备一",1=>"装备二",_=>""};
 }
 
 internal static class GearBook
 {
     public static GearSlot[] Starting(string kind)
     {
-        var (weapon,icon,armor,charm,resist)=kind switch
+        var (weapon,icon,armor)=kind switch
         {
-            "knight"=>("守门短剑","slash","守门胸甲","红铜扣",Stat.Bleed),
-            "dragon"=>("霜晶杖","frost","白鳞袍","龙角坠",Stat.Snare),
-            "crossbow"=>("林间弩","bolt","夜行衣","猫眼石",Stat.Blind),
-            "priest"=>("朝阳杖","ward","祈愿衣","橙花结",Stat.Poison),
+            "knight"=>("守门短剑","slash","守门胸甲"),
+            "dragon"=>("霜晶杖","frost","白鳞袍"),
+            "crossbow"=>("林间弩","bolt","夜行衣"),
+            "priest"=>("朝阳杖","ward","祈愿衣"),
             _=>throw new ArgumentException(kind)
         };
         return [
             new(new Gear(weapon,GearType.Weapon,icon,new Affix(Stat.Crit,2))),
-            new(new Gear(armor,GearType.Armor,"guard",new Affix(Stat.Mark,10))),
-            new(new Gear(charm,GearType.Charm,"bell",new Affix(resist,15))),
-            default
+            new(new Gear(armor,GearType.Armor,"guard",new Affix(Stat.Mark,10)))
         ];
     }
 
@@ -67,7 +66,11 @@ internal static class GearBook
         new("猎手指环",GearType.Charm,"ring",new(Stat.Crit,10),new(Stat.Accuracy,-5)),
         new("琥珀吊坠",GearType.Charm,"pendant",new(Stat.Hp,5),new(Stat.Poison,25)),
         new("银线结",GearType.Charm,"knot",new(Stat.Bleed,25),new(Stat.Snare,20),new(Stat.Mark,15)),
-        new("引路铃",GearType.Charm,"bell",new(Stat.Blind,35),new(Stat.Accuracy,8),new(Stat.Dodge,-4))
+        new("引路铃",GearType.Charm,"bell",new(Stat.Blind,35),new(Stat.Accuracy,8),new(Stat.Dodge,-4)),
+        new("红铜扣",GearType.Charm,"bell",new Affix(Stat.Bleed,15)),
+        new("龙角坠",GearType.Charm,"bell",new Affix(Stat.Snare,15)),
+        new("猫眼石",GearType.Charm,"bell",new Affix(Stat.Blind,15)),
+        new("橙花结",GearType.Charm,"bell",new Affix(Stat.Poison,15))
     ];
 
     public static Gear Find(int index) => (index%8) switch
@@ -85,9 +88,12 @@ internal static class GearBook
 
 internal sealed partial class Unit
 {
-    readonly GearSlot[] worn=hero?GearBook.Starting(kind):new GearSlot[4];
+    readonly GearSlot[] worn=hero?GearBook.Starting(kind):new GearSlot[GearSlot.Count];
     readonly int baseHp=maxHp;
     public GearSlot Slot(int index) => worn[index];
+    // A reorder cannot change the total bonuses. Avoid clamping HP against
+    // a transient state where one piece appears to be equipped twice.
+    internal void SwapSlots(int a,int b) => (worn[a],worn[b])=(worn[b],worn[a]);
     internal void SetSlot(int index,GearSlot slot,bool inInn)
     {
         worn[index]=slot;
@@ -133,30 +139,94 @@ internal sealed partial class Unit
 internal sealed partial class Expedition
 {
     readonly List<Gear> locker=GearBook.Stock();
+    // The ledger tracks ownership at check-in. Only the bag and worn slots
+    // determine which items the party can access during an expedition.
     readonly List<Gear> finds=[];
     readonly Dictionary<Unit,GearSlot[]> departure=[];
+    public const int BagCapacity=20;
+    readonly PackCell[] bag=new PackCell[BagCapacity];
+    public PackCell BagAt(int i)=>(uint)i<BagCapacity ? bag[i] : default;
+    public int BagUsed=>bag.Count(c=>c.Kind!=PackKind.Empty);
+    int FreeCell()=>Array.IndexOf(bag,default(PackCell));
     public int Finds=>finds.Count;
+    public int StoredFinds { get; private set; }
+    public bool LastFindStored { get; private set; }
     public Gear? PrizeGear { get; private set; }
     public bool CanChangeGear=>Scene is Scene.Inn or Scene.Map or Scene.Corridor;
+
+    public bool MoveInBag(int from,int to)
+    {
+        if(Scene is not (Scene.Map or Scene.Corridor) || (uint)from>=BagCapacity || (uint)to>=BagCapacity ||
+           from==to || bag[from].Kind==PackKind.Empty) return false;
+        (bag[from],bag[to])=(bag[to],bag[from]);
+        return true;
+    }
+
+    public bool CanAddSupply(PackKind kind)
+    {
+        if(kind is not (PackKind.Potion or PackKind.Camp) || kind==PackKind.Potion && Bottles>=PackSize)
+            return false;
+        return Array.IndexOf(bag,new PackCell(kind))>=0 || FreeCell()>=0;
+    }
+
+    // Quantities belong to the expedition. Moving a stack changes only
+    // its cell, which remains stable until the last unit is consumed.
+    public void SyncSupplies()
+    {
+        if(departure.Count==0) return;
+        for(int i=0;i<bag.Length;i++)
+            if((bag[i].Kind==PackKind.Potion && Bottles==0) || (bag[i].Kind==PackKind.Camp && CampKits==0))
+                bag[i]=default;
+        if(Bottles>0) PlaceStack(PackKind.Potion);
+        if(CampKits>0) PlaceStack(PackKind.Camp);
+
+        void PlaceStack(PackKind kind)
+        {
+            var stack=new PackCell(kind);
+            if(Array.IndexOf(bag,stack)>=0) return;
+            int i=FreeCell();
+            if(i<0) throw new InvalidOperationException("补给需要一个空背包格");
+            bag[i]=stack;
+        }
+    }
+
     public IEnumerable<Gear> AvailableGear()
     {
         if(!CanChangeGear) yield break;
-        foreach(var item in Scene==Scene.Inn?locker:finds)
-            if(!Team.Any(u=>Enumerable.Range(0,4).Any(i=>u.Slot(i).Item==item))) yield return item;
+        if(Scene!=Scene.Inn)
+        {
+            foreach(var cell in bag)
+                if(cell.Item is { } piece) yield return piece;
+            yield break;
+        }
+        var equipped=new HashSet<Gear>();
+        foreach(var u in Members)
+            for(int i=0;i<GearSlot.Count;i++)
+                if(u.Slot(i).Item is { } item) equipped.Add(item);
+        foreach(var item in locker)
+            if(!equipped.Contains(item)) yield return item;
     }
 
     void PackGear()
     {
         departure.Clear();
-        foreach(var u in Team) departure.Add(u,Enumerable.Range(0,4).Select(u.Slot).ToArray());
+        foreach(var u in Team) departure.Add(u,Enumerable.Range(0,GearSlot.Count).Select(u.Slot).ToArray());
         finds.Clear();
         PrizeGear=null;
+        StoredFinds=0;
+        LastFindStored=false;
+        Array.Clear(bag);
+        SyncSupplies();
     }
 
     Gear FindGear()
     {
         var item=GearBook.Find(finds.Count+Trips-1);
         finds.Add(item);
+        int cell=FreeCell();
+        LastFindStored=cell<0;
+        if(cell>=0) bag[cell]=new(PackKind.Equipment,item);
+        else StoredFinds++;
         return item;
     }
 
@@ -167,29 +237,51 @@ internal sealed partial class Expedition
         locker.AddRange(finds);
         finds.Clear();
         departure.Clear();
+        Array.Clear(bag);
+        StoredFinds=0;
+        LastFindStored=false;
     }
 
-    bool Editable(Unit u,int index)=>CanChangeGear && Team.Contains(u) && (uint)index<4;
+    bool Editable(Unit u,int index)=>CanChangeGear && Members.Contains(u) && (uint)index<GearSlot.Count;
     public bool Equip(Unit u,int index,Gear item)
     {
-        if(!Editable(u,index) || GearSlot.TypeOf(index)!=item.Type || !AvailableGear().Contains(item)) return false;
-        u.SetSlot(index,Scene==Scene.Inn?new GearSlot(item):u.Slot(index) with {Temporary=item},Scene==Scene.Inn);
+        if(!Editable(u,index)) return false;
+        if(Scene!=Scene.Inn)
+            return SwapWithBag(u,index,Array.IndexOf(bag,new PackCell(PackKind.Equipment,item)));
+        if(!AvailableGear().Contains(item)) return false;
+        u.SetSlot(index,new GearSlot(item),true);
         return true;
     }
 
-    public bool Unequip(Unit u,int index)
+    public bool Unequip(Unit u,int slot,int cell=-1)
     {
-        if(!Editable(u,index)) return false;
-        var slot=u.Slot(index);
-        if(slot.Item==null || Scene!=Scene.Inn && slot.Temporary==null) return false;
-        u.SetSlot(index,Scene==Scene.Inn?default:slot with {Temporary=null},Scene==Scene.Inn);
+        if(!Editable(u,slot) || u.Slot(slot).Item==null) return false;
+        if(Scene!=Scene.Inn) return SwapWithBag(u,slot,cell==-1 ? FreeCell() : cell);
+        if(cell!=-1) return false;
+        u.SetSlot(slot,default,true);
+        return true;
+    }
+
+    bool SwapWithBag(Unit u,int slot,int cell)
+    {
+        if((uint)cell>=BagCapacity || bag[cell].Kind is not (PackKind.Empty or PackKind.Equipment)) return false;
+        var old=u.Slot(slot).Item;
+        u.SetSlot(slot,new GearSlot(bag[cell].Item),false);
+        bag[cell]=old==null ? default : new PackCell(PackKind.Equipment,old);
+        return true;
+    }
+
+    public bool SwapSlots(Unit u,int from,int to)
+    {
+        if(from==to || !Editable(u,from) || !Editable(u,to) ||
+           (u.Slot(from).Item==null && u.Slot(to).Item==null)) return false;
+        u.SwapSlots(from,to);
         return true;
     }
 
     public bool Exchange(Unit first,int a,Unit second,int b)
     {
-        if(first==second || !Editable(first,a) || !Editable(second,b) ||
-           GearSlot.TypeOf(a)!=GearSlot.TypeOf(b)) return false;
+        if(first==second || !Editable(first,a) || !Editable(second,b)) return false;
         var left=first.Slot(a); var right=second.Slot(b);
         if(left.Item==null || right.Item==null) return false;
         first.SetSlot(a,right,Scene==Scene.Inn);

@@ -1,10 +1,11 @@
 namespace Bellfall;
 
-internal enum Feature { Empty, Door, Lantern, Satchel }
+internal enum Feature { Empty, Door, Lantern, Satchel, Rope, Hole, Pit }
 
-internal sealed class Cell(Feature feature)
+internal sealed class Cell(Feature feature,int landingId=-1)
 {
     public Feature Feature { get; } = feature;
+    public int LandingId { get; } = landingId;
     public bool Used { get; set; }
     public bool Seen { get; set; }
     public bool Crossed { get; set; }
@@ -29,6 +30,8 @@ internal sealed class Corridor
     }
 
     public Cell At(int index,bool reverse) => cells[reverse ? Length-1-index : index];
+    public void PlaceDrop(int index,Feature feature,int landingId) =>
+        cells[index]=new Cell(feature,landingId);
     public static int Center(int index) => index*Span+Span/2;
 }
 
@@ -58,9 +61,7 @@ internal sealed partial class Expedition
             return;
         }
         Destination=next;
-        var key=Passage(Here,next);
-        if(!paths.TryGetValue(key,out var road)) paths[key]=road=new Corridor(TileCount(Here,next));
-        Road=road;
+        Road=paths[Passage(Here,next)];
         Position=0;
         reachedCenter=false;
         Scene=Scene.Corridor;
@@ -89,7 +90,18 @@ internal sealed partial class Expedition
             int stop=distance>0 ? Math.Min(target,edge) : Math.Max(target,edge);
             int center=Corridor.Center(index);
             if(Math.Min(Position,stop)<=center && center<=Math.Max(Position,stop))
+            {
+                var cell=CellAt(index);
+                if(cell is { Feature:Feature.Pit, Available:true })
+                {
+                    Position=center;
+                    cell.Seen=true;
+                    CompleteTile(cell);
+                    Descend(cell);
+                    return; // discard unused movement, including an overshooting frame
+                }
                 reachedCenter=true;
+            }
             Position=stop;
             Scout();
             if(Position!=edge || !reachedCenter) continue;
@@ -120,7 +132,7 @@ internal sealed partial class Expedition
             if(Position==0 || Position==Road.End) return Feature.Door;
             int i=Position/Corridor.Span;
             var cell=CellAt(i);
-            return cell.Available && Math.Abs(Position-Corridor.Center(i))<=Corridor.Reach
+            return cell.Available && cell.Feature!=Feature.Pit && Math.Abs(Position-Corridor.Center(i))<=Corridor.Reach
                 ? cell.Feature : Feature.Empty;
         }
     }
@@ -132,13 +144,17 @@ internal sealed partial class Expedition
             case Feature.Door:
                 EnterDoor();
                 return;
+            case Feature.Rope:
+            case Feature.Hole:
+                Descend(CellAt(Position/Corridor.Span));
+                return;
             case Feature.Lantern:
                 LightTurns=4;
                 Note="点亮提灯，接下来 4 格每位存活队员每格恢复 1 点生命";
                 break;
             case Feature.Satchel:
                 Loot+=3;
-                Note=$"行囊中找到 3 金币和「{FindGear().Name}」，按 I 查看";
+                Note=$"行囊中找到 3 金币和「{FindGear().Name}」，{FindNotice}";
                 break;
             default: return;
         }

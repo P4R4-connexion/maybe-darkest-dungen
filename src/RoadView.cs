@@ -10,21 +10,38 @@ internal sealed partial class Storybook
     int Walking => roadControls.Count==0 ? 0 : roadControls[^1].Direction;
     float RoadPosition => (float)Run.Position/Corridor.Span;
 
-    internal void StopTravel() => roadControls.Clear();
+    internal void StopTravel()
+    {
+        roadControls.Clear();
+        roomControls.Clear();
+    }
+
+    void LeaveRoad()
+    {
+        ChangeScene();
+        Array.Clear(travelHp);
+    }
 
     void HoldRoad(Keys key,int direction)
     {
         TravelTick();
-        if(!Run.CanMove(direction) || roadControls.Any(c=>c.Key==key)) return;
+        if(Run.Road==null || !Run.CanMove(direction) || roadControls.Any(c=>c.Key==key)) return;
         roadControls.Add((key,direction));
         travelSample=Now;
     }
 
     internal bool Release(Keys key)
     {
+        if(roomControls.Any(c=>c.Key==key))
+        {
+            RoomTick();
+            roomControls.RemoveAll(c=>c.Key==key);
+            return true;
+        }
         if(!roadControls.Any(c=>c.Key==key)) return false;
         // A key can be pressed and released entirely between two timer ticks.
         TravelTick();
+        if(Run.Road==null) return true;
         roadControls.RemoveAll(c=>c.Key==key);
         if(!Run.CanMove(Walking)) StopTravel();
         return true;
@@ -45,6 +62,13 @@ internal sealed partial class Storybook
         Span<int> hp=stackalloc int[Run.Team.Count];
         for(int i=0;i<hp.Length;i++) hp[i]=Run.Team[i].Hp;
         Run.MoveBy(elapsed*speed);
+        // A single long frame can reach a pit. Its landing consumes the
+        // entire input sample, including any held keys or mouse button.
+        if(Run.Road==null)
+        {
+            LeaveRoad();
+            return true;
+        }
         if(before!=Run.TravelTurns)
         {
             turnTime=now;
@@ -54,19 +78,12 @@ internal sealed partial class Storybook
         return true;
     }
 
-    void ToggleRoadMap()
-    {
-        TravelTick();
-        StopTravel();
-        largeMap=!largeMap;
-    }
-
     void UseRoadObject()
     {
         TravelTick();
-        if(Run.Nearby==Feature.Empty) return;
-        if(Run.Nearby==Feature.Door) StopTravel();
+        if(Run.Road==null || Run.Nearby==Feature.Empty) return;
         Run.Interact();
+        if(Run.Road==null) LeaveRoad();
         if(Run.Scene==Scene.Fight)
         {
             actingHero=null;
@@ -76,7 +93,8 @@ internal sealed partial class Storybook
 
     static string RoadToken(Feature feature) => feature switch
     {
-        Feature.Satchel=>"satchel", Feature.Lantern=>"lantern", _=>""
+        Feature.Satchel=>"satchel", Feature.Lantern=>"lantern",
+        Feature.Rope=>"rope", Feature.Hole=>"hole", Feature.Pit=>"pit", _=>""
     };
 
     void RoadScene()
@@ -86,12 +104,12 @@ internal sealed partial class Storybook
         // Let the party walk into the camera and out towards the far door.
         float lead=771-Math.Max(0,85-position*TileWidth)+Math.Max(0,130-(road.Length-position)*TileWidth);
         int origin=(int)MathF.Round(lead-position*TileWidth);
-        if(focus is not {Alive:true}) focus=Run.Team.First(u=>u.Alive);
+        focus=Selected;
         int living=Run.Team.Count(u=>u.Alive);
         float behind=lead-(living-1)*RankGap-65;
         float ahead=lead+72;
-        if(Run.CanMove(-1)) Register(new(0,92,behind,397),()=>HoldRoad(Keys.LButton,-1));
-        if(Run.CanMove(1)) Register(new(ahead,92,1440-ahead,397),()=>HoldRoad(Keys.LButton,1));
+        if(Run.CanMove(-1)) Register(new(0,92,behind,441),()=>HoldRoad(Keys.LButton,-1));
+        if(Run.CanMove(1)) Register(new(ahead,92,1440-ahead,441),()=>HoldRoad(Keys.LButton,1));
 
         RoadBackdrop(origin,road.Length);
         if(Run.LightTurns>0) g.DrawImageUnscaled(art["glow"],(int)lead-356,85);
@@ -99,16 +117,16 @@ internal sealed partial class Storybook
         if(Run.Nearby==Feature.Door) RoadPrompt(origin);
         RoadParty(lead,position);
         if(Run.Nearby!=Feature.Door) RoadPrompt(origin);
-        if(Mouse.Y is >92 and <489 && !largeMap && gearMember==null)
+        if(Mouse.Y is >92 and <535 && gearMember==null)
         {
             if(Mouse.X>=0 && Mouse.X<behind && Run.CanMove(-1)) RoadArrow(34,-1);
             if(Mouse.X>ahead && Mouse.X<1440 && Run.CanMove(1)) RoadArrow(1406,1);
         }
 
-        var goal=Expedition.Rooms[Run.Destination];
+        var goal=Run.RoomAt(Run.Destination);
         Token(Symbol(Run.Place),54,52,45);
         Text(Run.Place.Title,92,38,25,Pale,true,false,Kai);
-        Text("来路",93,72,16,Quiet,true);
+        Text($"来路  ·  第 {Run.Floor+1} 层  {Expedition.FloorNames[Run.Floor]}",93,72,16,Quiet,true);
         Token(Symbol(goal),1200,52,48);
         Text(goal.Title,1237,38,25,Pale,true,false,Kai);
         Text("前往  ·  "+goal.Category,1238,72,16,Quiet,true);
@@ -118,32 +136,24 @@ internal sealed partial class Storybook
             Mid($"灯火还剩 {Run.LightTurns} 回合",720,95,17,Gold,true);
         }
 
-        Footer(491);
-        Line(700,517,700,784,Sepia,2);
-        ExploreSheet(focus,true);
-        FloorPlan(false);
-        Button(new(1273,517,143,50),"放大  M",ToggleRoadMap,Ink,18);
-        Mid("探索回合",1344,606,17,Quiet,true);
-        Mid(Run.TravelTurns.ToString(),1344,643,turnTime==null?27:31,turnTime==null?Gold:Pale,true,Numbers);
-        Line(1282,675,1407,675,Sepia,1.5f);
-        Token("coin",1316,712,36);
-        Text(Run.Loot.ToString(),1346,712,21,Gold,true);
-        Mid($"装备  {Run.Finds} 件",1344,762,17,Mint,true);
-        if(largeMap) FullMap();
+        FieldPanel(gearMember==null);
     }
 
-    void RoadInstructions(string? skill)
+    string RoadInstructions(out bool danger)
     {
+        int tile=Run.Position/Corridor.Span;
+        danger=tile<Run.Road!.Length && Run.CellAt(tile) is { Feature:Feature.Pit, Available:true };
         string prompt=Run.Nearby switch
         {
             Feature.Door when Run.Position==0=>"向右出发，或按 W 返回"+Run.Place.Title,
-            Feature.Door=>"按 W 进入"+Expedition.Rooms[Run.Destination].Title,
+            Feature.Door=>"按 W 进入"+Run.RoomAt(Run.Destination).Title,
             Feature.Lantern=>"点亮提灯，接下来 4 回合每位存活队员每回合恢复 1 点生命",
             Feature.Satchel=>"遗落的行囊  ·  可以搜寻金币和装备",
+            Feature.Rope or Feature.Hole=>$"按 W 单向下到{Expedition.FloorNames[Run.Floor+1]}，返回本层需另找楼梯",
+            _ when danger=>"前方是陷落陷阱，踩中就会坠入下层。按住 A 可折返",
             _=>Run.Note.Length>0?Run.Note:"按住队伍前方或后方的地面行走，松开即停"
         };
-        Mid(skill??prompt,350,731,18,Gold,true,Sans,633);
-        Mid("A / D  后退或前进      ·      W  调查或进门      ·      I  角色装备",350,773,17,Chalk,true);
+        return prompt;
     }
 
     void RoadArrow(float x,int direction)
@@ -165,25 +175,25 @@ internal sealed partial class Storybook
         int join=origin-RearDoor+ArchX;
         var hall=art["hall"];
         var reverse=art["hall-reverse"];
-        g.DrawImageUnscaled(reverse,join-hall.Width,-249);
+        g.DrawImageUnscaled(reverse,join-hall.Width,-221);
         for(int i=0;i<count-2;i++,join+=TileWidth)
         {
             if(join+TileWidth<=0 || join>=1440) continue;
             var state=g.Save();
-            g.SetClip(new Rectangle(join,0,TileWidth,491));
-            if(i%2==0) g.DrawImageUnscaled(hall,join,-249);
-            else g.DrawImageUnscaled(reverse,join+TileWidth-hall.Width,-249);
+            g.SetClip(new Rectangle(join,0,TileWidth,536));
+            if(i%2==0) g.DrawImageUnscaled(hall,join,-221);
+            else g.DrawImageUnscaled(reverse,join+TileWidth-hall.Width,-221);
             g.Restore(state);
         }
-        g.DrawImageUnscaled(hall,join,-249);
+        g.DrawImageUnscaled(hall,join,-221);
         Stripe(0,0,1440,171,C(0x12121e,246),C(0x12121e,0));
-        Stripe(0,352,1440,141,C(0x14111e,0),C(0x14111e,246));
-        Stripe(0,0,205,491,C(0x100d1b,170),C(0x100d1b,0),true);
-        Stripe(1235,0,205,491,C(0x100d1b,0),C(0x100d1b,170),true);
+        Stripe(0,378,1440,158,C(0x14111e,0),C(0x14111e,246));
+        Stripe(0,0,205,536,C(0x100d1b,170),C(0x100d1b,0),true);
+        Stripe(1235,0,205,536,C(0x100d1b,0),C(0x100d1b,170),true);
         var foreground=art["rubble"];
         int scroll=(int)((686-origin)*1.3f)%foreground.Width;
-        g.DrawImageUnscaled(foreground,-scroll,442);
-        g.DrawImageUnscaled(foreground,foreground.Width-scroll,442);
+        g.DrawImageUnscaled(foreground,-scroll,481);
+        g.DrawImageUnscaled(foreground,foreground.Width-scroll,481);
     }
 
     // Even at the last moment of interaction keep the item clear of the leader.
@@ -193,15 +203,31 @@ internal sealed partial class Storybook
     {
         for(int i=0;i<Run.Road!.Length;i++)
         {
-            int x=PropX(origin,i);
-            if(x< -100 || x>1540) continue;
             var cell=Run.CellAt(i);
             if(!cell.Available) continue;
+            // Unlike optional objects the trap sits exactly under the
+            // leader's feet when the middle of its tile is reached.
+            if(cell.Feature==Feature.Pit)
+            {
+                int pit=origin+i*TileWidth+TileWidth/2;
+                if(pit is >= -100 and <=1540)
+                {
+                    Oval(pit,430,184,23,C(0x190e1b,190));
+                    Token("pit",pit,368,166);
+                    float label=Math.Clamp(pit,955,1290);
+                    Box(new(label-134,121,268,43),C(0x241725,220));
+                    Mid("陷落陷阱  ·  踩中即坠落",label,142,20,Rose,true);
+                    Line(label-96,164,label+96,164,Ruby,2);
+                }
+                continue;
+            }
+            int x=PropX(origin,i);
+            if(x< -100 || x>1540) continue;
             bool lamp=cell.Feature==Feature.Lantern;
             bool nearby=Run.Nearby==cell.Feature && i==Run.Position/Corridor.Span;
-            if(lamp || nearby) g.DrawImage(art["glow"],x-150,215,300,244);
-            Oval(x,396,145,16,C(0x120e1b,136));
-            Token(RoadToken(cell.Feature),x,341,lamp?134:129);
+            if(lamp || nearby) scaled.Draw(g,art["glow"],new RectangleF(x-150,215,300,244));
+            Oval(x,424,145,16,C(0x120e1b,136));
+            Token(RoadToken(cell.Feature),x,369,lamp?134:129);
         }
     }
 
@@ -213,16 +239,13 @@ internal sealed partial class Storybook
             var u=Run.Team[i];
             if(!u.Alive) continue;
             float x=lead-rank*RankGap;
-            var bounds=new RectangleF(x-73,196,146,270);
+            var bounds=new RectangleF(x-73,211,146,274);
             Register(bounds,()=>focus=u);
             bool selected=focus==u;
             if(selected || bounds.Contains(Mouse))
-                Oval(x,407,149,22,C(0xffd896,30),selected?Gold:Mint,2);
-            float phase=(position*3.5f+rank*.16f)%1;
-            string pose=Walking==0?"":phase switch { <.25f=>"stride", <.5f=>"step", <.75f=>"", _=>"step" };
-            float lift=Walking==0?0:5*MathF.Pow(MathF.Sin(phase*MathF.Tau),2);
-            Sprite(u,x,405,178,222,lift,pose);
-            Bar(u,x,439,132,11);
+                Oval(x,435,149,22,C(0xffd896,30),selected?Gold:Mint,2);
+            WalkingSprite(u,x,433,Walking!=0,position*3.5f+rank*.16f);
+            Bar(u,x,465,132,11);
             if(u.Bleed>0 || u.Poison>0)
             {
                 string condition=(u.Bleed>0?$"流血 {u.Bleed}  ":"")+(u.Poison>0?$"中毒 {u.Poison}":"");
@@ -252,10 +275,12 @@ internal sealed partial class Storybook
         {
             Feature.Door=>back?"返回":"进入",
             Feature.Lantern=>"点亮提灯",
+            Feature.Rope=>"沿绳下行",
+            Feature.Hole=>"跃入孔洞",
             _=>"搜索行囊"
         };
-        var target=door ? new RectangleF(x-142,108,284,283) : new RectangleF(x-76,266,152,142);
-        var tip=new RectangleF(x-87,door?104:191,174,46);
+        var target=door ? new RectangleF(x-142,108,284,283) : new RectangleF(x-76,290,152,148);
+        var tip=new RectangleF(x-87,door?104:219,174,46);
         Register(target,UseRoadObject);
         Register(tip,UseRoadObject);
         Frame(tip,target.Contains(Mouse)||tip.Contains(Mouse)?Teal:Ink,Gold,8);

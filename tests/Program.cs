@@ -8,9 +8,14 @@ var suites = new (string Name, Action Run)[] {
     ("Side passage", SidePassage), ("Defeat", Defeat), ("Corridor turns", CorridorTurns),
     ("Continuous corridor movement", ContinuousMovement), ("Frame-independent travel", ChunkedTravel),
     ("Hit chances", HitChances), ("Dodge effects", DodgeEffects), ("Mixed area hits", AreaHits),
-    ("Equipment", Equipment), ("Temporary gear", TemporaryGear), ("Damage and crit", DamageAndCrit),
+    ("Equipment", Equipment), ("Universal gear slots", UniversalSlots), ("Field gear", FieldGear), ("Damage and crit", DamageAndCrit),
     ("Resistances", Resistances), ("Wound turns", WoundTurns),
-    ("Every corridor both ways", AllRoads), ("Gear conservation", GearConservation)
+    ("Every corridor both ways", AllRoads), ("Gear conservation", GearConservation),
+    ("Fixed bag cells", PackTests.Cells), ("Supply stacks", PackTests.Supplies),
+    ("Equipment slot swaps", PackTests.Slots), ("Full bag and overflow", PackTests.Overflow),
+    ("Full bag supply rewards", PackTests.FullSupplies),
+    ("Connected floors", DepthTests.Generation), ("Two-way stair rooms", DepthTests.Stairs),
+    ("One-way rope and hole", DepthTests.Descents), ("Pitfall interruption", DepthTests.Pitfalls)
 };
 foreach (var (name, run) in suites)
 {
@@ -210,12 +215,17 @@ void Support()
 void Retreat()
 {
     var e = new Expedition(0);
+    var roster = e.Roster.ToArray();
     e.Swap(1, 3);
-    Check(e.Team[1].Kind == "priest", "Inn swap");
+    Check(roster.Length==4 && e.Team.Count==0 && e.Members.SequenceEqual(roster),
+        "No active formation or swapping in town");
     for (int i = 0; i < 5; i++) e.Buy();
     Check(e.Bottles == Expedition.PackSize && e.Purse == 45 - 3 * Expedition.Price, "Purchase limit");
     e.Depart();
+    Check(e.Team.SequenceEqual(roster) && !ReferenceEquals(e.Team,e.Roster), "Create a formation on departure");
     e.Swap(1, 3);
+    Check(e.Team[1]==roster[3] && e.Team[3]==roster[1] && e.Roster.SequenceEqual(roster),
+        "Room swaps change only this trip's formation");
     e.Walk(11);
     Check(e.Scene == Scene.Map && e.Here == 0 && e.Team[1].Kind == "priest" && e.Known(1) && !e.Known(5), "Map restrictions");
     Walk(e, 2, 0, 2);
@@ -223,9 +233,13 @@ void Retreat()
     int purse = e.Purse;
     e.Retreat();
     Check(e.Scene == Scene.Home && e.Purse == purse + 20, "Map retreat banks loot");
+    Check(e.Team.Count==0 && e.Roster.SequenceEqual(roster),"Home discards the formation without reordering the roster");
     e.CheckIn();
     e.Depart();
+    Check(e.Team.SequenceEqual(roster),"Fresh formation uses the town roster order");
     Walk(e, 2, 0, 1);
+    e.Swap(1,3);
+    Check(e.Team.SequenceEqual(roster),"Direct exploration swaps cannot bypass combat turns");
     e.Resolve();
     Check(e.Scene == Scene.Fight && e.Loot == 20, "Unfinished battle");
     e.Team[1].Hp = 0;
@@ -233,14 +247,15 @@ void Retreat()
     e.Retreat();
     Check(e.Scene == Scene.Home && e.Fight == null && e.Purse == purse + 30, "Battle retreat banks half once");
     e.CheckIn();
-    Check(e.Scene == Scene.Inn && e.Team.All(u => u.Hp == u.MaxHp), "Inn recovery");
+    Check(e.Scene == Scene.Inn && e.Team.Count==0 && e.Members.SequenceEqual(roster) &&
+        roster.All(u => u.Hp == u.MaxHp), "Inn recovery");
 }
 
 static void FloorPlan()
 {
     var rooms = Expedition.Rooms;
-    Check(rooms.Select(r => r.Kind).ToHashSet().SetEquals([RoomKind.Event, RoomKind.Battle, RoomKind.Treasure]), "Room kinds");
-    Check(rooms.Select(r => (r.X, r.Y)).Distinct().Count() == rooms.Length, "Room coordinates");
+    Check(rooms.Select(r => r.Kind).ToHashSet().SetEquals([RoomKind.Event, RoomKind.Battle, RoomKind.Treasure, RoomKind.Landing]), "Base room kinds");
+    Check(rooms.Select(r => (r.Floor,r.X,r.Y)).Distinct().Count() == rooms.Length, "Room coordinates per floor");
     Check(rooms.Count(r => r.IsBoss) == 1 && rooms[11].IsBoss && rooms[11].Kind == RoomKind.Battle, "Boss room");
     var edges = new HashSet<(int, int)>();
     foreach (var (a, b) in Expedition.Links)
@@ -249,8 +264,8 @@ static void FloorPlan()
         Check(rooms[a].X == rooms[b].X || rooms[a].Y == rooms[b].Y, $"Diagonal corridor {a} -> {b}");
         Check(edges.Add((Math.Min(a, b), Math.Max(a, b))), "Duplicate corridor");
     }
-    var reached = new HashSet<int> { 0 };
-    var pending = new Queue<int>([0]);
+    var reached = rooms.Select((r,i)=>(r.Floor,i)).DistinctBy(p=>p.Floor).Select(p=>p.i).ToHashSet();
+    var pending = new Queue<int>(reached);
     while (pending.TryDequeue(out int here))
     {
         foreach (var (a, b) in edges)
@@ -329,7 +344,7 @@ static void TurnBack()
     Check(!e.Traversed(0, 2) && !e.Traversed(2, 0), "Turning back leaves an untraveled corridor unmarked");
     Walk(e, 4);
     e.Choose(0);
-    Check(e.Scene == Scene.Event && !e.Visited.Contains(4), "Full bag blocks potion option");
+    Check(e.Scene == Scene.Event && !e.Visited.Contains(4), "Potion stack limit blocks potion option");
     e.Choose(1);
     e.Choose(1);
     Check(e.Loot == 16 && e.Scene == Scene.Map, "Alternative event reward only once");
@@ -493,7 +508,7 @@ void ClearRoom(Expedition e, int room)
 
 void UpperPath()
 {
-    var e = new Expedition(0);
+    var e = new Expedition(2); // old sluice and library both hold treasure
     e.Depart();
     ClearRoom(e, 1);
     int hp = e.Team[0].MaxHp - 12;
@@ -520,7 +535,7 @@ void UpperPath()
 
 void LowerPath()
 {
-    var e = new Expedition(0);
+    var e = new Expedition(15); // trap away from the key detour
     e.Depart();
     e.Drink(e.Team[0]);
     Walk(e, 2);
@@ -560,7 +575,7 @@ void LowerPath()
 
 void SidePassage()
 {
-    var e = new Expedition(0);
+    var e = new Expedition(17); // unbroken long corridor to the cache
     e.Depart();
     Event(e, 4, 1);
     ClearRoom(e, 14);
@@ -595,10 +610,25 @@ static void AllRoads()
     // Isolate movement from encounters. Traverse the actual graph, visiting
     // each physical link twice, once from each end, even around loops.
     e.Visited.UnionWith(Enumerable.Range(0,Expedition.Rooms.Length));
+    // Drop sites are covered with live triggers in DepthTests. Here walk
+    // every physical link uninterrupted, including roads on the lower floors.
+    foreach(var (a,b) in Expedition.Links)
+        for(int i=0;i<Expedition.TileCount(a,b);i++)
+            if(e.ChartedCell(a,b,i) is {LandingId:>=0} drop) drop.Used=true;
     var seen=new HashSet<(int,int)>();
+    var stairs=new HashSet<int>();
     int turns=0;
     void Follow(int here)
     {
+        int other=e.StairTarget(here);
+        if(other>=0 && stairs.Add(Math.Min(other,here)))
+        {
+            e.UseStairs();
+            Check(e.Here==other,"Stairs to connected floor");
+            Follow(other);
+            e.UseStairs();
+            Check(e.Here==here,"Stairs back to original floor");
+        }
         foreach(var edge in Expedition.Links)
         {
             var (a,b)=edge;
@@ -638,108 +668,163 @@ static void AllRoads()
         "Full graph back at entrance");
 }
 
+static GearSlot[] Loadout(Expedition e) =>
+    e.Members.SelectMany(u=>Enumerable.Range(0,GearSlot.Count).Select(u.Slot)).ToArray();
+
 static void GearConservation()
 {
     var e=new Expedition(0);
     var random=new Random(914);
-    Gear[] All()=>e.AvailableGear().Concat(e.Team.SelectMany(u=>Enumerable.Range(0,4).Select(i=>u.Slot(i).Item).OfType<Gear>())).ToArray();
+    Gear[] All()=>e.AvailableGear().Concat(Loadout(e).Select(s=>s.Item).OfType<Gear>()).ToArray();
     for(int trip=0;trip<12;trip++)
     {
         var owned=All();
         for(int k=0;k<50;k++)
         {
-            int slot=random.Next(4); var member=e.Team[random.Next(4)];
-            var item=e.AvailableGear().LastOrDefault(g=>g.Type==GearSlot.TypeOf(slot));
+            int slot=random.Next(GearSlot.Count); var member=e.Members[random.Next(e.Members.Count)];
+            var item=e.AvailableGear().LastOrDefault();
             if(k%3==0) e.Unequip(member,slot);
             else if(item!=null) e.Equip(member,slot,item);
         }
         Check(owned.ToHashSet().SetEquals(All()) && owned.Length==All().Length,"Unique inn items");
-        var saved=e.Team.SelectMany(u=>Enumerable.Range(0,4).Select(u.Slot)).ToArray();
-        e.Depart(); Walk(e,2);
+        var saved=Loadout(e);
+        // Use a satchel, since the warehouse can become a passage this trip.
+        e.Depart(); e.Walk(2); e.MoveBy(Corridor.Center(2)); e.Interact();
+        e.MoveBy(-e.Position); e.Interact();
         var drop=e.AvailableGear().Single();
+        var carried=saved.Select(s=>s.Item).OfType<Gear>().Append(drop).ToHashSet();
         for(int k=0;k<100;k++)
         {
             var hp=e.Team.Select(u=>u.Hp).ToArray();
-            int index=random.Next(4); Unit a=e.Team[random.Next(4)], b=e.Team[random.Next(4)];
-            switch(random.Next(3))
+            int index=random.Next(GearSlot.Count); Unit a=e.Team[random.Next(e.Team.Count)], b=e.Team[random.Next(e.Team.Count)];
+            switch(random.Next(5))
             {
-                case 0:e.Equip(a,index,drop);break;
+                case 0:if(e.AvailableGear().FirstOrDefault() is Gear item) e.Equip(a,index,item);break;
                 case 1:e.Unequip(a,index);break;
-                default:e.Exchange(a,index,b,index);break;
+                case 2:e.SwapSlots(a,0,1);break;
+                case 3:e.MoveInBag(random.Next(Expedition.BagCapacity),random.Next(Expedition.BagCapacity));break;
+                default:e.Exchange(a,index,b,random.Next(GearSlot.Count));break;
             }
             Check(e.Team.Select((u,i)=>u.Hp<=hp[i] && u.Hp<=u.MaxHp).All(v=>v),"No healing or overheal");
             var active=All();
-            Check(active.Count(g=>g==drop)==1 && active.Distinct().Count()==active.Length,"One copy of find");
+            Check(active.Length==carried.Count && carried.SetEquals(active),
+                "Exactly one copy of each departure item and find, across worn slots and pack");
         }
         e.Retreat(); e.CheckIn();
-        Check(e.Team.SelectMany(u=>Enumerable.Range(0,4).Select(u.Slot)).SequenceEqual(saved) &&
+        Check(Loadout(e).SequenceEqual(saved) &&
             All().Length==owned.Length+1 && All().ToHashSet().SetEquals(owned.Append(drop)),"Restore across trips");
+    }
+    foreach(var u in e.Members)
+        for(int i=0;i<GearSlot.Count;i++) e.Unequip(u,i);
+    var pair=e.AvailableGear().Where(g=>g.Name=="余烬之戒").ToArray();
+    var hero=e.Members[0];
+    Check(pair.Length==2 && e.Equip(hero,0,pair[0]) && e.Equip(hero,1,pair[1]) &&
+        hero.Value(Stat.Damage)==4 && hero.MaxHp==30,"Two separate copies of the same item can stack");
+}
+
+static void UniversalSlots()
+{
+    Check(GearSlot.Count==2 && GearSlot.Title(0)=="装备一" && GearSlot.Title(1)=="装备二","Two shared slots");
+    foreach(var first in Enum.GetValues<GearType>())
+    foreach(var second in Enum.GetValues<GearType>())
+    {
+        var e=new Expedition(0);
+        var hero=e.Members[0];
+        var left=e.AvailableGear().First(g=>g.Type==first);
+        var right=e.AvailableGear().First(g=>g.Type==second && g!=left);
+        Check(e.Equip(hero,0,left) && e.Equip(hero,1,right) && hero.Slot(0).Item==left && hero.Slot(1).Item==right,
+            $"Allow {first} and {second}");
+        Check(!e.Equip(hero,1,left) && !e.Equip(e.Members[1],0,right) && hero.Slot(1).Item==right,
+            "One physical item cannot occupy two slots");
+        Check(!e.Equip(hero,2,e.AvailableGear().First()) && !e.Unequip(hero,2) && !e.Unequip(hero,-1) &&
+            !e.Exchange(hero,0,e.Members[1],2) && !e.Exchange(hero,-1,e.Members[1],0),"No third or negative slot");
     }
 }
 
 static void Equipment()
 {
     var e=new Expedition(0);
-    var hero=e.Team[0]; var mate=e.Team[1];
+    var hero=e.Members[0]; var mate=e.Members[1];
     var stock=e.AvailableGear().ToArray();
+    Check(e.Members.Count==4 && e.Members.All(u=>u.Slot(0).Item?.Type==GearType.Weapon && u.Slot(1).Item?.Type==GearType.Armor),
+        "Each hero starts with a weapon and armor");
+    Check(stock.Select(i=>i.Name).SequenceEqual(["破阵重刃","细羽弩","铆钉甲","雾纱斗篷","猎手指环","琥珀吊坠",
+        "银线结","引路铃","红铜扣","龙角坠","猫眼石","橙花结"]),"Original stock followed by four spare charms");
     var sword=stock.Single(i=>i.Name=="破阵重刃");
     var armor=stock.Single(i=>i.Name=="铆钉甲");
     var charm=stock.Single(i=>i.Name=="猎手指环");
     var original=hero.Slot(0).Item!;
     Check(!e.Equip(hero,2,sword) && !e.Equip(hero,-1,sword) && !e.Equip(Unit.Party()[0],0,sword),
-        "Wrong equipment slot, index and owner");
+        "Invalid equipment index and owner");
     Check(!e.Equip(hero,0,GearBook.Stock()[0]),"Cannot equip an unowned copy");
     Check(e.Equip(hero,0,sword) && !e.Equip(mate,0,sword) && e.AvailableGear().Contains(original),"Weapon ownership");
     Check(hero.Accuracy==88 && hero.DamageRange(8)==(10,12) && Battle.Book(hero)[0].Describe(hero).Contains("10–12"),
         "Weapon damage and tooltip");
     Check(e.Equip(hero,1,armor) && hero.Defense==3 && hero.Hp==40 && hero.MaxHp==40 && hero.Dodge==18,"Armor");
-    int crit=hero.Crit;
-    Check(e.Equip(hero,3,charm) && hero.Slot(2).Item!=null && hero.Crit==crit+10 && hero.Accuracy==83,
-        "Two simultaneous charms with multiple effects");
-    Check(!e.Exchange(hero,1,mate,0) && !e.Exchange(hero,2,hero,3) && !e.Exchange(hero,3,mate,3),"Illegal exchange");
-    Check(e.Exchange(hero,3,mate,2) && mate.Slot(2).Item==charm && hero.Crit==crit,"Charm exchange");
-    Check(e.Unequip(mate,2) && e.AvailableGear().Contains(charm) && !e.Unequip(mate,2),"Remove once");
     Check(e.Unequip(hero,1) && hero.MaxHp==36 && hero.Hp==36,"Remove armor in inn");
-    var all=e.AvailableGear().Concat(e.Team.SelectMany(u=>Enumerable.Range(0,4)
-        .Select(i=>u.Slot(i).Item).OfType<Gear>())).ToArray();
-    Check(e.AvailableGear().Count()==stock.Length+1 && all.Length==stock.Length+12 &&
+    Check(!e.Exchange(hero,1,mate,0) && !e.Exchange(hero,0,hero,1),"No exchanges with empty slots or self");
+    int crit=hero.Crit;
+    Check(e.Equip(hero,1,charm) && hero.Crit==crit+10 && hero.Accuracy==83,"Weapon and charm bonuses");
+    var wand=mate.Slot(0).Item;
+    Check(e.Exchange(hero,1,mate,0) && mate.Slot(0).Item==charm && hero.Slot(1).Item==wand &&
+        hero.Crit==crit+2 && hero.Accuracy==88,"Trade charm for weapon across slot indices");
+    Check(e.Unequip(mate,0) && e.AvailableGear().Contains(charm) && !e.Unequip(mate,0),"Remove once");
+    var all=e.AvailableGear().Concat(Loadout(e).Select(s=>s.Item).OfType<Gear>()).ToArray();
+    Check(e.AvailableGear().Count()==stock.Length+1 && all.Length==20 &&
         all.Distinct().Count()==all.Length,"No missing or duplicated gear");
 }
 
-void TemporaryGear()
+void FieldGear()
 {
     var e=new Expedition(0);
-    var p=e.Team; Unit a=p[0],b=p[1];
+    Unit a=e.Roster[0],b=e.Roster[1];
     var home=e.AvailableGear().First();
-    var saved=p.SelectMany(u=>Enumerable.Range(0,4).Select(u.Slot)).ToArray();
+    Check(e.Unequip(a,1),"Leave one empty slot");
+    var saved=Loadout(e);
+    var sword=a.Slot(0).Item!; var armor=b.Slot(1).Item!;
     int count=e.AvailableGear().Count();
     e.Depart();
-    Check(!e.AvailableGear().Any() && !e.Equip(a,0,home) && !e.Unequip(a,0),"No access to locker on mission");
+    Check(!e.AvailableGear().Any() && !e.Equip(a,0,home),"No access to locker on mission");
+    Check(e.Unequip(a,0) && a.Slot(0)==default && e.AvailableGear().Single()==sword &&
+        e.Equip(a,0,sword) && !e.AvailableGear().Any(),"Departure equipment can be removed and worn again");
     e.Walk(2);
     e.MoveBy(Corridor.Center(2));
     e.Interact(); e.Interact();
     var drop=e.AvailableGear().Single();
-    Check(e.Equip(a,2,drop) && !e.Equip(b,2,drop) && !e.AvailableGear().Any(),"Single field item");
-    Check(a.MaxHp==33 && a.Hp==33 && a.Slot(2).Temporary==drop,"Temporary item overrides original");
-    Check(e.Exchange(a,2,b,2) && a.Hp==33 && b.Hp==27 && b.Slot(2).Temporary==drop,"Swap preserves prior item");
-    Check(e.Unequip(b,2) && b.Hp==27 && b.MaxHp==30 && !e.Unequip(b,2),"No healing by re-equipping");
-    Check(e.Equip(a,3,drop),"Empty charm slot on mission");
+    Check(e.Equip(a,0,drop) && !e.Equip(b,1,drop) && e.AvailableGear().Single()==sword,
+        "The previous weapon goes into the dropped item's cell");
+    Check(a.MaxHp==33 && a.Hp==33 && a.Slot(0).Item==drop,"Field charm replaces a weapon");
+    Check(e.Exchange(a,0,b,1) && a.Hp==33 && b.Hp==27 && b.Slot(1).Item==drop,"Exchange across types in field");
+    Check(e.Unequip(b,1) && b.Slot(1)==default && b.Hp==27 && b.MaxHp==30 && !e.Unequip(b,1),
+        "Unequip clears the slot without healing");
+    Check(e.Equip(b,1,sword) && e.Equip(a,1,drop) && e.Unequip(a,1) && a.Slot(1)==default,
+        "A teammate can use a removed starter weapon while another slot is emptied");
+    Check(e.Equip(a,0,drop) && e.AvailableGear().Single()==armor,"Replace the traded armor");
     e.MoveBy(e.Road!.End);
     e.Interact();
-    Check(e.Finds==2 && e.AvailableGear().Count()==1,"Treasure awards another item");
+    Check(e.Finds==2 && e.AvailableGear().Count()==2,"Treasure awards another item");
+    var bow=e.AvailableGear().Single(g=>g!=armor);
+    Check(e.Equip(a,0,bow) && a.Slot(0).Item==bow && e.AvailableGear().ToHashSet().SetEquals([armor,drop]),
+        "Replacing a find returns it to the bag");
+    Check(e.Unequip(a,0) && a.Slot(0)==default && !e.Unequip(a,0),"No hidden item under the replaced gear");
+    Check(e.Equip(a,0,bow) && e.Equip(a,1,drop) && e.AvailableGear().Single()==armor,"Use both finds at once");
     Walk(e,0,2,0);
     Check(e.Finds==2,"No repeat items for treasure");
     Check(e.Exchange(a,0,b,0),"Exchange in a room");
+    e.Swap(1,3);
     Walk(e,1);
-    Check(!e.CanChangeGear && !e.AvailableGear().Any() && !e.Exchange(a,0,b,0) && !e.Unequip(a,3),"Locked in combat");
+    Check(!e.CanChangeGear && !e.AvailableGear().Any() && !e.Exchange(a,0,b,0) && !e.Unequip(a,1) &&
+        !e.MoveInBag(0,1) && !e.SwapSlots(a,0,1) && !e.Equip(b,0,armor),"Locked in combat");
     e.Retreat(); e.CheckIn();
-    Check(p.SelectMany(u=>Enumerable.Range(0,4).Select(u.Slot)).SequenceEqual(saved),"Original configuration restored");
-    Check(e.AvailableGear().Count()==count+2 && e.AvailableGear().Count(g=>g==drop)==1,"All loot transferred once");
+    Check(Loadout(e).SequenceEqual(saved),"Original configuration restored");
+    Check(e.AvailableGear().Count()==count+2 && e.AvailableGear().Count(g=>g==drop)==1 &&
+        e.AvailableGear().Count(g=>g==bow)==1,"All loot transferred once");
     e.Depart(); Walk(e,4);
-    Check(!e.CanChangeGear && !e.Exchange(a,0,b,0),"Locked during event");
+    Check(!e.CanChangeGear && !e.Exchange(a,0,b,0) && !e.MoveInBag(1,0) && !e.Unequip(a,0,19),"Locked during event");
     e.Choose(1); Walk(e,0,1);
     Play(e.Fight!); e.Resolve(); e.Resolve();
-    Check(e.Finds==1 && e.PrizeGear!=null && !e.CanChangeGear,"Victory gear granted exactly once");
+    Check(e.Finds==1 && e.PrizeGear!=null && !e.CanChangeGear && !e.MoveInBag(0,1) &&
+        !e.Equip(a,0,e.PrizeGear),"Victory gear granted exactly once and locked during settlement");
     e.Continue();
     Check(e.AvailableGear().Single()==e.PrizeGear,"Accessible after accepting result");
 }
@@ -747,9 +832,9 @@ void TemporaryGear()
 void DamageAndCrit()
 {
     var e=new Expedition(0);
-    var hero=e.Team[0];
+    var hero=e.Members[0];
     e.Equip(hero,0,e.AvailableGear().First());
-    var f=new Battle(e.Team,3,new FixedRandom(0));
+    var f=new Battle(e.Members,3,new FixedRandom(0));
     Cast(f,"slash",f.Foes[0]);
     Check(f.LastAction!.Impacts[0] is {Critical:true,HpChange:-17} && f.Message.Contains("暴击"),
         "11 base damage, critical rounded up");
@@ -757,7 +842,7 @@ void DamageAndCrit()
     Check(hero.Hp==22,"15 critical minus one defense");
     var gear=e.AvailableGear().First(i=>i.Name=="铆钉甲");
     e.Equip(hero,1,gear);
-    f=new Battle(e.Team,3,new MedianRandom(1));
+    f=new Battle(e.Members,3,new MedianRandom(1));
     Cast(f,"wait",hero);
     f.EnemyAct();
     Check(hero.Hp==39 && hero.Shield==0 && f.LastAction!.Impacts[0].Absorbed==6,"Armor before shield");
@@ -765,19 +850,27 @@ void DamageAndCrit()
 
 void Resistances()
 {
+    var noCharm=new Battle(Unit.Party(),1,new FixedRandom(20));
+    Cast(noCharm,"rally",noCharm.Party[0]);
+    noCharm.EnemyAct();
+    Check(noCharm.Party[0].Bleed==2,"A roll of 20 inflicts bleeding without a charm");
     foreach(var stat in new[]{Stat.Bleed,Stat.Poison,Stat.Blind,Stat.Mark,Stat.Snare})
     {
         var hero=Unit.Party()[0];
         var charm=new Gear("测试",GearType.Charm,"bell",new Affix(stat,120));
-        hero.SetSlot(3,new GearSlot(charm),true);
+        hero.SetSlot(1,new GearSlot(charm),true);
         Check(hero.Value(stat)==100,"Resistance cap");
     }
     foreach(int roll in new[]{0,20})
     {
-        var f=new Battle(Unit.Party(),1,new FixedRandom(roll));
-        var hero=f.Party[0];
+        var e=new Expedition(0);
+        var hero=e.Members[0];
+        Check(hero.Value(Stat.Bleed)==10,"Spare charm grants no passive resistance");
+        Check(e.Equip(hero,1,e.AvailableGear().Single(g=>g.Name=="红铜扣")) && hero.Value(Stat.Bleed)==25,
+            "Equipping the former starter charm adds bleed resistance");
+        var f=new Battle(e.Members,1,new FixedRandom(roll));
         Cast(f,"rally",hero); f.EnemyAct();
-        Check(f.LastAction!.Impacts[0].Condition=="抵抗流血" && hero.Bleed==0,"Bleeding resisted by starter charm");
+        Check(f.LastAction!.Impacts[0].Condition=="抵抗流血" && hero.Bleed==0,"Bleeding resisted by equipped charm");
         Cast(f,"scales",f.Party[2]); f.EnemyAct();
         Check(hero.Poison==(roll==0?0:3),"Poison roll");
         Cast(f,"mark",f.Foes[0]); f.EnemyAct();

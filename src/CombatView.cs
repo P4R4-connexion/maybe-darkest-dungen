@@ -56,6 +56,12 @@ internal sealed partial class Storybook
 
     public bool Tick(bool finishEffect=false)
     {
+        if(Transitioning)
+        {
+            if(Now-fadeStart>=TransitionMs) FinishFade();
+            return true;
+        }
+        if (Run.Scene==Scene.Map) return RoomTick();
         if (Run.Scene==Scene.Corridor) return TravelTick();
         if (!pending || confirm) return false;
         if (!finishEffect && Now-actionStart<ActionMs) return true;
@@ -196,7 +202,7 @@ internal sealed partial class Storybook
                 var outer=tile; outer.Inflate(6,6);
                 Frame(outer,i==chosen?Teal:Sepia,Gold,4,false);
             }
-            SkillArt.Draw(g,skill.Id,tile,can);
+            SkillIcon(skill.Id,tile,can);
             Oval(tile.X+6,tile.Y+5,24,24,Ink,Gold,1.5f);
             Mid((i+1).ToString(),tile.X+6,tile.Y+5,15,Cream,true,Numbers);
             Mid(skill.Name,tile.X+tile.Width/2,764,18,!can?C(0xaa9fab):i==chosen?Gold:Chalk,true);

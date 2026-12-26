@@ -10,6 +10,7 @@
     <Compile Include="../src/SkillBook.cs" Link="SkillBook.cs" />
     <Compile Include="../src/Expedition.cs" Link="Expedition.cs" />
     <Compile Include="../src/Corridor.cs" Link="Corridor.cs" />
+    <Compile Include="../src/Dungeon.cs" Link="Dungeon.cs" />
     <Compile Include="../src/Equipment.cs" Link="Equipment.cs" />
   </ItemGroup>
 </Project>

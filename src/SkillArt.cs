@@ -1,29 +1,19 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
-using System.Drawing.Imaging;
 
 namespace Bellfall;
 
 // All glyphs use the same 96-unit pencil sketch grid. Render each combination
 // once so the slightly uneven outlines stay still during an animation.
-internal static class SkillArt
+internal sealed class SkillArt() : Illustrations<(string Id, bool Enabled)>(96)
 {
-    private const int Size = 192;
-    private static readonly Dictionary<(string, bool), Bitmap> Tiles = [];
+    protected override void Paint(Graphics canvas, (string Id, bool Enabled) key) =>
+        new Pencil(canvas, key.Enabled).Paint(key.Id);
 
-    public static void Draw(Graphics g, string id, RectangleF bounds, bool enabled)
-    {
-        if (!Tiles.TryGetValue((id, enabled), out var tile))
-        {
-            tile = new Bitmap(Size, Size, PixelFormat.Format32bppPArgb);
-            using var canvas = Graphics.FromImage(tile);
-            canvas.SmoothingMode = SmoothingMode.AntiAlias;
-            canvas.ScaleTransform(Size / 96f, Size / 96f);
-            new Pencil(canvas, enabled).Paint(id);
-            Tiles.Add((id, enabled), tile);
-        }
-        g.DrawImage(tile, bounds);
-    }
+    internal Bitmap Get(string id, bool enabled) => Tile((id, enabled));
+
+    public void Draw(Graphics g, string id, RectangleF bounds, bool enabled) =>
+        g.DrawImage(Get(id, enabled), bounds);
 
     private sealed class Pencil(Graphics g, bool enabled)
     {

@@ -1,15 +1,17 @@
 namespace Bellfall;
 
 internal enum Scene { Inn, Map, Corridor, Event, Fight, Spoils, Home, Defeat }
-internal enum RoomKind { Event, Battle, Treasure }
+internal enum RoomKind { Event, Battle, Treasure, Passage, Landing }
 
-internal record Room(RoomKind Kind, string Title, int X, int Y, int Danger = 0)
+internal record Room(RoomKind Kind, string Title, int X, int Y, int Danger = 0, int Floor = 0)
 {
     public bool IsBoss => Kind == RoomKind.Battle && Danger == 3;
     public string Category => Kind switch
     {
         RoomKind.Event => "奇遇",
         RoomKind.Treasure => "宝藏",
+        RoomKind.Passage => "通道房",
+        RoomKind.Landing => "落脚点",
         _ => IsBoss ? "战斗 · 首领" : "战斗"
     };
 }
@@ -24,8 +26,8 @@ internal sealed partial class Expedition
     public Expedition(int? seed=null)
     {
         battleSeed=seed??Random.Shared.Next();
-        foreach(var u in Team)
-            for(int slot=0;slot<4;slot++)
+        foreach(var u in Roster)
+            for(int slot=0;slot<GearSlot.Count;slot++)
                 if(u.Slot(slot).Item is { } piece) locker.Add(piece);
     }
     // Grid coordinates are independent of the minimap and expanded view sizes.
@@ -46,12 +48,44 @@ internal sealed partial class Expedition
         new(RoomKind.Event,    "回声礼堂",   4,1),
         new(RoomKind.Treasure, "旧水闸",     0,0),
         new(RoomKind.Battle,   "运矿站",     2,3,1),
-        new(RoomKind.Treasure, "封存库",     4,3)
+        new(RoomKind.Treasure, "封存库",     4,3),
+
+        // B2. Global IDs remain stable across each trip, including stair conversions.
+        new(RoomKind.Treasure, "石梯厅",     3,1,Floor:1), // 16
+        new(RoomKind.Battle,   "旧闸室",     3,0,2,1),
+        new(RoomKind.Landing,  "蓄水池",     2,0,Floor:1),
+        new(RoomKind.Event,    "工匠间",     1,0,Floor:1),
+        new(RoomKind.Battle,   "锈管长廊",   1,1,1,1),
+        new(RoomKind.Treasure, "弃置仓",     0,1,Floor:1),
+        new(RoomKind.Treasure, "绞盘间",     0,2,Floor:1), // 22
+        new(RoomKind.Treasure, "地下泵房",   1,2,Floor:1),
+        new(RoomKind.Battle,   "泄洪口",     2,2,2,1),
+        new(RoomKind.Treasure, "风井口",     2,3,Floor:1),
+        new(RoomKind.Landing,  "沉沙池",     3,2,Floor:1),
+        new(RoomKind.Battle,   "巡检室",     4,1,2,1),
+        new(RoomKind.Treasure, "水轮间",     4,3,Floor:1),
+        new(RoomKind.Battle,   "溢流口",     0,0,1,1),   // 29
+
+        // B3
+        new(RoomKind.Treasure, "井底",       2,3,Floor:2), // 30
+        new(RoomKind.Battle,   "石桥",       1,3,2,2),
+        new(RoomKind.Treasure, "冷泉",       1,2,Floor:2),
+        new(RoomKind.Landing,  "石窟",       0,2,Floor:2),
+        new(RoomKind.Treasure, "封存室",     0,0,Floor:2),
+        new(RoomKind.Battle,   "残钟",       2,2,2,2),
+        new(RoomKind.Battle,   "守门厅",     2,1,2,2),
+        new(RoomKind.Event,    "钟室",       3,1,Floor:2),
+        new(RoomKind.Treasure, "悬台",       4,1,Floor:2),
+        new(RoomKind.Landing,  "灰阶",       3,3,Floor:2),
+        new(RoomKind.Battle,   "废墟",       4,3,2,2)
     ];
     public static readonly (int A,int B)[] Links =
     [
         (0,1),(0,2),(0,4),(1,3),(3,5),(3,13),(5,7),(7,9),(8,9),
-        (9,12),(12,11),(12,10),(10,15),(15,14),(14,6),(14,4),(6,2),(4,8)
+        (9,12),(12,11),(12,10),(10,15),(15,14),(14,6),(14,4),(6,2),(4,8),
+        (16,17),(17,18),(18,19),(19,20),(20,21),(21,22),(22,23),(20,23),
+        (23,24),(24,25),(24,26),(26,16),(16,27),(27,28),(28,25),(19,29),(29,21),
+        (30,31),(31,32),(32,33),(33,34),(32,35),(35,36),(36,37),(37,38),(30,39),(39,40),(40,38)
     ];
     private const int KeyRoom=5;
     private static readonly Dictionary<int,Encounter> Encounters = new()
@@ -65,14 +99,21 @@ internal sealed partial class Expedition
         [6]=new("破帆布裹着几根干柴，旁边压着一套铜模。",
             new("回收铜模",Reward.Coin,15), new("捆好干柴",Reward.Kit,1)),
         [12]=new("祭坛上的银铃仍有余音。敲响它，或是拆下银饰？",
-            new("轻敲银铃",Reward.Heal,9), new("拆下银饰",Reward.Coin,18))
+            new("轻敲银铃",Reward.Heal,9), new("拆下银饰",Reward.Coin,18)),
+        [19]=new("熄火的铜炉旁，木箱里放着一卷干毡和封好的药瓶。",
+            new("打包干毡",Reward.Kit,1), new("取走药瓶",Reward.Potion,1)),
+        [37]=new("沉钟下的泉眼泛着银光，泉底散落着旧钱币。",
+            new("掬水疗伤",Reward.Heal,12), new("捞取钱币",Reward.Coin,30))
     };
 
     public Scene Scene { get; private set; }
-    public List<Unit> Team { get; } = Unit.Party();
+    // The town owns the characters. Only the expedition owns their formation.
+    public List<Unit> Roster { get; } = Unit.Party();
+    public List<Unit> Team { get; private set; } = [];
+    public List<Unit> Members => Scene is Scene.Inn or Scene.Home ? Roster : Team;
     public Battle? Fight { get; private set; }
     public int Here { get; private set; }
-    public Room Place => Rooms[Here];
+    public Room Place => RoomAt(Here);
     public HashSet<int> Visited { get; } = [];
     readonly HashSet<(int,int)> traversed = [];
     static (int,int) Passage(int a, int b) => a < b ? (a,b) : (b,a);
@@ -105,30 +146,31 @@ internal sealed partial class Expedition
     {
         if (!CanCamp) return;
         CampKits--;
+        SyncSupplies();
         int gain=Restore(CampHeal);
         Note=$"扎营休整，全队共恢复 {gain} 点生命。";
     }
 
     public bool Neighbor(int to) => Links.Contains((Here,to)) || Links.Contains((to,Here));
-    public bool Known(int i) => surveyed || Rooms[i].IsBoss || Visited.Contains(i) || Links.Any(e =>
+    public bool Known(int i) => surveyed || Rooms[i].IsBoss || Visited.Contains(i) || KnowsStairs(i) || Links.Any(e =>
         (e.A==i && Visited.Contains(e.B)) || (e.B==i && Visited.Contains(e.A)));
 
     public void Depart()
     {
         if (Scene!=Scene.Inn) return;
         Trips++;
+        Team=[..Roster];
+        CampKits=1;
         PackGear();
         Visited.Clear();
         traversed.Clear();
         Visited.Add(0);
-        paths.Clear();
+        BuildDungeon();
         Road=null;
         Here=Loot=Wins=Prize=Position=TravelTurns=LightTurns=GearBroughtHome=0;
         Destination=-1;
         surveyed=false;
-        // The entrance event automatically hands out this trip's supplies.
-        CampKits=1;
-        Note="门厅里留着一份扎营用品，已放入背包。";
+        Note="获得一份扎营用品。点击本层地图上的相邻房间或走廊出发。";
         Scene=Scene.Map;
     }
 
@@ -141,7 +183,7 @@ internal sealed partial class Expedition
 
     public void Swap(int i, int j)
     {
-        if (Scene != Scene.Inn || (uint)i >= Team.Count || (uint)j >= Team.Count) return;
+        if (Scene != Scene.Map || (uint)i >= Team.Count || (uint)j >= Team.Count) return;
         (Team[i],Team[j]) = (Team[j],Team[i]);
     }
 
@@ -149,6 +191,7 @@ internal sealed partial class Expedition
     {
         if (Scene != Scene.Map || Bottles <= 0 || !Team.Contains(unit) || !unit.Alive || unit.Hp == unit.MaxHp) return;
         Bottles--;
+        SyncSupplies();
         int gain = Math.Min(Cure, unit.MaxHp - unit.Hp);
         unit.Hp += gain;
         Note = $"{unit.Name} 喝下药剂，恢复 {gain} 点生命。";
@@ -179,8 +222,14 @@ internal sealed partial class Expedition
             return;
         }
         traversed.Add(Passage(Here,Destination));
-        Here=Destination;
+        Arrive(Destination);
+    }
+
+    void Arrive(int room)
+    {
+        Here=room;
         Destination=-1;
+        Scene=Scene.Map;
         if (Visited.Contains(Here))
         {
             Note=$"回到{Place.Title}，这里已经探索过了。";
@@ -188,6 +237,14 @@ internal sealed partial class Expedition
         }
         switch (Place.Kind)
         {
+            case RoomKind.Passage:
+                Visited.Add(Here);
+                Note="点击石梯可以前往另一层，沿原梯可返回。";
+                break;
+            case RoomKind.Landing:
+                Visited.Add(Here);
+                Note="脚下的地面很稳固。这里没有向上的绳梯。";
+                break;
             case RoomKind.Battle:
                 Fight=new(Team,Place.Danger,unchecked(battleSeed+Trips*101+Here));
                 Scene=Scene.Fight;
@@ -198,17 +255,40 @@ internal sealed partial class Expedition
             case RoomKind.Treasure:
                 Visited.Add(Here);
                 Loot+=20;
-                string potion=Bottles<PackSize?"、1 瓶药剂":"";
-                if (Bottles<PackSize) Bottles++;
-                Note=$"找到 20 金币{potion}和「{FindGear().Name}」，按 I 查看";
+                string potion="";
+                if(CanAddSupply(PackKind.Potion))
+                {
+                    Bottles++;
+                    SyncSupplies();
+                    potion="、1 瓶药剂";
+                }
+                Note=$"找到 20 金币{potion}和「{FindGear().Name}」，{FindNotice}";
                 break;
         }
     }
+
+    string FindNotice=>LastFindStored?"背包已满，装备返镇入库":"按 B 查看";
+
+    public bool CanTake(Choice choice)=>choice.Reward switch
+    {
+        Reward.Potion=>CanAddSupply(PackKind.Potion),
+        Reward.Kit=>CanAddSupply(PackKind.Camp),
+        _=>true
+    };
 
     public void Choose(int option)
     {
         if (Event is not { } encounter || option is not (0 or 1)) return;
         var choice=option==0 ? encounter.First : encounter.Second;
+        if(!CanTake(choice))
+        {
+            // A full pack can block both rewards in the workshop.
+            if(CanTake(encounter.First) || CanTake(encounter.Second)) return;
+            Note="背包已满，留下补给。";
+            Visited.Add(Here);
+            Scene=Scene.Map;
+            return;
+        }
         int amount=choice.Amount;
         switch(choice.Reward)
         {
@@ -220,8 +300,8 @@ internal sealed partial class Expedition
                 Note=$"得到 {amount} 枚金币。";
                 break;
             case Reward.Potion:
-                if (Bottles>=PackSize) return;
                 Bottles=Math.Min(PackSize,Bottles+amount);
+                SyncSupplies();
                 Note=$"获得 {amount} 瓶药剂。";
                 break;
             case Reward.Survey:
@@ -230,6 +310,7 @@ internal sealed partial class Expedition
                 break;
             case Reward.Kit:
                 CampKits+=amount;
+                SyncSupplies();
                 Note=$"获得 {amount} 份扎营用品。";
                 break;
         }
@@ -264,9 +345,9 @@ internal sealed partial class Expedition
             Victories++;
             if(!stay) { Finish("找回了失落的钟舌"); return; }
         }
-        Note = $"战斗胜利，收获 {Prize} 金币和「{PrizeGear!.Name}」，按 I 查看";
         Fight = null;
         Scene = Scene.Map;
+        Note = $"战斗胜利，收获 {Prize} 金币和「{PrizeGear!.Name}」，{FindNotice}";
     }
 
     public void Retreat()
@@ -284,6 +365,8 @@ internal sealed partial class Expedition
         Outcome = text;
         GearBroughtHome=Finds;
         UnpackGear();
+        Team=[];
+        CampKits=0;
         Purse += Loot;
         Scene = Scene.Home;
         Fight = null;
@@ -293,7 +376,7 @@ internal sealed partial class Expedition
     {
         if (Scene != Scene.Home) return;
         // Death of a companion only lasts until the inn.
-        foreach (var u in Team) { u.Hp = u.MaxHp; u.ClearEffects(); u.Bleed=u.Poison=0; }
+        foreach (var u in Roster) { u.Hp = u.MaxHp; u.ClearEffects(); u.Bleed=u.Poison=0; }
         Loot = 0;
         Scene = Scene.Inn;
     }

@@ -6,6 +6,7 @@ var suites = new (string Name, Action Run)[] {
     ("Catalog", Catalog), ("Formation", Formation), ("Combos", Combos), ("Support", Support), ("Retreat", Retreat),
     ("Floor plan", FloorPlan), ("Turn back", TurnBack), ("Camping", Camping), ("Upper path", UpperPath), ("Lower path", LowerPath),
     ("Side passage", SidePassage), ("Defeat", Defeat), ("Corridor turns", CorridorTurns),
+    ("Continuous corridor movement", ContinuousMovement), ("Frame-independent travel", ChunkedTravel),
     ("Hit chances", HitChances), ("Dodge effects", DodgeEffects), ("Mixed area hits", AreaHits),
     ("Equipment", Equipment), ("Temporary gear", TemporaryGear), ("Damage and crit", DamageAndCrit),
     ("Resistances", Resistances), ("Wound turns", WoundTurns),
@@ -285,18 +286,18 @@ static void Walk(Expedition e, params int[] route)
         Check(e.Scene == Scene.Corridor && e.Here == source, $"No corridor {source} -> {next}");
         e.Camp();
         Check(e.CampKits == kits, "Cannot camp in a corridor");
-        int steps = Expedition.Distance(source, next);
-        Check(steps > 1 && steps == e.Steps && e.Destination == next, "Corridor length and destination");
+        int steps = Expedition.TileCount(source, next);
+        Check(steps > 1 && steps == e.Road!.Length && e.Destination == next, "Corridor length and destination");
         for (int step = 0; step < steps; step++)
         {
-            Check(e.Step == step && e.Here == source && e.Loot == loot && !e.CanCamp, "Premature corridor result");
+            Check(e.Position == step*Corridor.Span && e.Here == source && e.Loot == loot && !e.CanCamp, "Premature corridor result");
             Check(e.Traversed(source, next) == crossed && e.Traversed(next, source) == crossed,
                 $"Corridor record changed before arrival {source} -> {next}");
-            e.Advance();
+            e.MoveBy(Corridor.Span);
         }
         Check(e.Scene==Scene.Corridor && e.Here==source && !e.CanMove(1),"Wait at the door");
         e.Interact();
-        Check(e.Here == next && e.Scene != Scene.Corridor && e.Step == 0 && e.Destination == -1, $"Arrival at room {next}");
+        Check(e.Here == next && e.Scene != Scene.Corridor && e.Position == 0 && e.Destination == -1, $"Arrival at room {next}");
         Check(e.Traversed(source, next) && e.Traversed(next, source), $"Both directions recorded {source} <-> {next}");
         CheckCampInRoom(e);
     }
@@ -318,12 +319,12 @@ static void TurnBack()
     e.Depart();
     Check(e.Known(2) && !e.Traversed(0, 2), "Knowing a destination does not complete its corridor");
     e.Walk(2);
-    e.Advance();
+    e.MoveBy(Corridor.Span);
     e.Walk(1);
-    Check(e.Destination == 2 && e.Step == 1, "Cannot switch routes in a corridor");
-    e.Advance(-1); e.Interact();
-    e.Advance();
-    Check(e.Here == 0 && e.Scene == Scene.Map && e.Step == 0 && e.Destination == -1, "Return to source");
+    Check(e.Destination == 2 && e.Position == Corridor.Span, "Cannot switch routes in a corridor");
+    e.MoveBy(-Corridor.Span); e.Interact();
+    e.MoveBy(Corridor.Span);
+    Check(e.Here == 0 && e.Scene == Scene.Map && e.Position == 0 && e.Destination == -1, "Return to source");
     Check(e.Loot == 0 && e.Visited.SetEquals([0]), "Turning back claims no room rewards");
     Check(!e.Traversed(0, 2) && !e.Traversed(2, 0), "Turning back leaves an untraveled corridor unmarked");
     Walk(e, 4);
@@ -333,8 +334,8 @@ static void TurnBack()
     e.Choose(1);
     Check(e.Loot == 16 && e.Scene == Scene.Map, "Alternative event reward only once");
     e.Walk(0);
-    e.Advance();
-    e.Advance(-1); e.Interact();
+    e.MoveBy(Corridor.Span);
+    e.MoveBy(-Corridor.Span); e.Interact();
     Check(e.Here == 4 && e.Traversed(0, 4) && e.Traversed(4, 0), "Turning back preserves earlier crossings");
 }
 
@@ -344,30 +345,95 @@ static void CorridorTurns()
     e.Depart();
     e.Team[1].Hp-=8; e.Team[2].Hp=0;
     e.Walk(2);
-    var road=e.Road;
-    Check(e.Steps==12 && !e.CellAt(9).Seen && Expedition.Distance(14,15)==24,"Long and short maps");
-    e.Advance(0); e.Advance(-1); e.Advance(2);
-    Check(e.TravelTurns==0,"Bounds and skipped tiles cost no turns");
-    for(int i=0;i<3;i++) e.Advance();
+    var road=e.Road!;
+    Check(road.Length==4 && !e.CellAt(2).Seen && Expedition.TileCount(14,15)==8,"Long and short maps");
+    e.MoveBy(0); e.MoveBy(-1);
+    Check(e.TravelTurns==0 && e.Nearby==Feature.Door,"Bounds cost no turns");
+    e.MoveBy(Corridor.Center(1));
     e.Interact(); e.Interact();
-    Check(e.LightTurns==4 && e.TravelTurns==3,"Interaction is free");
-    e.Advance(-1); e.Advance(); e.Interact();
-    Check(e.LightTurns==2 && e.TravelTurns==5 && e.Team[1].Hp==e.Team[1].MaxHp-6,"Backtracking, no repeat lantern");
-    while(e.Step<9) e.Advance();
+    Check(e.LightTurns==4 && e.TravelTurns==1 && e.CellAt(1).Used,"Interaction is free");
+    e.MoveBy(-e.Position);
+    e.MoveBy(Corridor.Center(1)); e.Interact();
+    Check(e.LightTurns==1 && e.TravelTurns==4 && e.Team[1].Hp==e.Team[1].MaxHp-5,"Backtracking, no repeat lantern");
+    e.MoveBy(Corridor.Span);
+    e.Interact(); e.Interact();
+    Check(e.Loot==3 && e.Finds==1,"One satchel");
+    e.MoveBy(road.End);
     Check(e.LightTurns==0 && e.Team[1].Hp==e.Team[1].MaxHp-4 && !e.Team[2].Alive,"Healing expires without revival");
-    e.Interact(); e.Interact();
-    Check(e.Loot==3,"One satchel");
-    while(e.CanMove(1)) e.Advance();
-    Check(!e.Traversed(0,2) && e.Here==0 && e.Loot==3,"Door waits for interaction");
+    Check(!e.Traversed(0,2) && e.Here==0 && e.Loot==3 && e.TravelTurns==7,"Door waits for interaction");
     e.Interact();
     e.Walk(0);
-    Check(e.Road==road && e.CellAt(3).Used && e.CellAt(9).Used,"Reversed instance");
-    for(int i=0;i<3;i++) e.Advance();
-    e.Interact();
-    Check(e.Loot==23 && e.TravelTurns==17,"Persistent loot");
-    while(e.CanMove(-1)) e.Advance(-1);
+    Check(e.Road==road && e.CellAt(1).Used && e.CellAt(2).Used,"Reversed instance");
+    e.MoveBy(Corridor.Center(1)); e.Interact();
+    Check(e.Loot==23 && e.TravelTurns==8,"Persistent loot");
+    e.MoveBy(-e.Position);
     e.Interact(); e.Retreat(); e.CheckIn(); e.Depart(); e.Walk(2);
-    Check(e.TravelTurns==0 && !e.CellAt(3).Used && e.Road!=road,"New maps per expedition");
+    Check(e.TravelTurns==0 && !e.CellAt(1).Used && e.Road!=road,"New maps per expedition");
+}
+
+static void ContinuousMovement()
+{
+    const int tile=Corridor.Span;
+    var e=new Expedition(0);
+    e.Depart(); e.Walk(2);
+    var hero=e.Team[0]; hero.Bleed=2;
+    e.MoveBy(tile-1);
+    e.Interact();
+    Check(e.Position==tile-1 && e.TravelTurns==0 && hero.Bleed==2 && e.LightTurns==0,"Partial motion stays partial");
+    e.MoveBy(1);
+    Check(e.TravelTurns==1 && hero.Bleed==1 && e.CellAt(0).Crossed && !e.CellAt(1).Crossed,"First full tile");
+    for(int i=0;i<100;i++) { e.MoveBy(1); e.MoveBy(-2); e.MoveBy(1); }
+    Check(e.Position==tile && hero.Bleed==1 && e.TravelTurns==1,"Jitter over the same boundary cannot tick");
+    e.MoveBy(tile/2-Corridor.Reach-1);
+    e.Interact();
+    Check(e.Nearby==Feature.Empty && e.LightTurns==0,"No remote interaction");
+    e.MoveBy(1);
+    Check(e.Nearby==Feature.Lantern,"Reach does not require standing at tile center");
+    e.MoveBy(2*tile);
+    Check(e.TravelTurns==3 && e.LightTurns==0 && e.Finds==0 && hero.Bleed==0,"Pass objects freely");
+    e.MoveBy(-tile/2);
+    Check(e.Nearby==Feature.Satchel && e.TravelTurns==3,"Turn back mid-tile to recover a missed satchel");
+    e.Interact();
+    Check(e.Finds==1 && e.Nearby==Feature.Empty,"Interaction works when backtracking");
+    e.MoveBy(int.MaxValue); e.MoveBy(int.MaxValue);
+    Check(e.Position==4*tile && e.TravelTurns==4 && e.Here==0 && !e.Traversed(0,2),"No auto-entry");
+    e.MoveBy(int.MinValue); e.MoveBy(int.MinValue);
+    Check(e.Position==0 && e.TravelTurns==8 && e.Scene==Scene.Corridor,"Reverse crossing and clamp");
+    e.Interact();
+    e.Walk(2);
+    Check(e.CellAt(2).Used && !e.CellAt(1).Used && e.TravelTurns==8,"Re-entry retains physical path");
+    e.MoveBy(Corridor.Center(1));
+    for(int i=0;i<8;i++)
+    {
+        e.MoveBy(i%2==0?tile:-tile);
+        Check(e.TravelTurns==10+i,"One turn from one tile center to the next, including reversal");
+    }
+}
+
+static void ChunkedTravel()
+{
+    static Expedition Begin()
+    {
+        var e=new Expedition(0);
+        e.Depart(); e.Walk(4);
+        e.Team[0].Poison=3;
+        e.MoveBy(Corridor.Center(1)); e.Interact();
+        return e;
+    }
+    var a=Begin(); var b=Begin(); var random=new Random(73);
+    for(int i=0;i<350;i++)
+    {
+        int delta=random.Next(-19000,19001);
+        a.MoveBy(delta);
+        while(delta!=0)
+        {
+            int part=Math.Sign(delta)*Math.Min(random.Next(1,600),Math.Abs(delta));
+            b.MoveBy(part); delta-=part;
+        }
+        Check(a.Position==b.Position && a.Nearby==b.Nearby && a.TravelTurns==b.TravelTurns &&
+            a.LightTurns==b.LightTurns && a.Team[0].Hp==b.Team[0].Hp && a.Team[0].Poison==b.Team[0].Poison,
+            "Splitting time into frames cannot change motion or effects");
+    }
 }
 
 static void Camping()
@@ -539,30 +605,36 @@ static void AllRoads()
             if((a!=here && b!=here) || !seen.Add(edge)) continue;
             int next=a==here?b:a;
             e.Walk(next);
-            var cells=Enumerable.Range(0,e.Steps+1).Select(e.CellAt).ToArray();
-            Check(cells.Length is 13 or 25 && cells.Distinct().Count()==cells.Length &&
-                cells[0].Feature==Feature.Door && cells[^1].Feature==Feature.Door,"Separate tiles and two doors");
-            while(e.CanMove(1))
+            int count=Expedition.TileCount(a,b);
+            var cells=Enumerable.Range(0,count).Select(e.CellAt).ToArray();
+            Check(cells.Length is 4 or 8 && cells.Distinct().Count()==cells.Length &&
+                cells.All(c=>c.Feature!=Feature.Door),"Doors are outside the map tiles");
+            for(int i=0;i<count;i++)
             {
-                e.Advance();
-                Check(e.TravelTurns==++turns && e.CellAt(e.Step).Seen,"One turn and reveal on arrival");
-                if(e.Step<e.Steps) e.Interact();
+                e.MoveBy(Corridor.Span/2);
+                Check(e.ChartedCell(here,next,i)==cells[i] && e.ChartedCell(next,here,count-i-1)==cells[i],
+                    "Map and scene refer to the same tile");
+                if(cells[i].Available) e.Interact();
+                e.MoveBy(Corridor.Span/2);
+                Check(e.TravelTurns==++turns && cells[i].Seen && cells[i].Crossed,"One turn per traversed map tile");
             }
             e.Interact();
             Check(e.Here==next && e.Traversed(a,b),"Enter through far door");
             Follow(next);
             e.Walk(here);
-            Check(cells.Reverse().SequenceEqual(Enumerable.Range(0,e.Steps+1).Select(e.CellAt)),"Reverse physical tile identity");
-            while(e.CanMove(1))
+            Check(cells.Reverse().SequenceEqual(Enumerable.Range(0,count).Select(e.CellAt)),"Reverse physical tile identity");
+            for(int i=0;i<count;i++)
             {
-                e.Advance();
-                Check(e.TravelTurns==++turns && (e.Step==e.Steps || !e.CellAt(e.Step).Available),"No repeated rewards");
+                e.MoveBy(Corridor.Span/2);
+                Check(e.Nearby==Feature.Empty && !e.CellAt(i).Available,"No repeated rewards");
+                e.MoveBy(Corridor.Span/2);
+                Check(e.TravelTurns==++turns,"One turn per tile on return trip");
             }
             e.Interact();
         }
     }
     Follow(0);
-    Check(e.Here==0 && seen.Count==Expedition.Links.Length && turns==2*seen.Sum(edge=>Expedition.Distance(edge.Item1,edge.Item2)),
+    Check(e.Here==0 && seen.Count==Expedition.Links.Length && turns==2*seen.Sum(edge=>Expedition.TileCount(edge.Item1,edge.Item2)),
         "Full graph back at entrance");
 }
 
@@ -644,7 +716,7 @@ void TemporaryGear()
     e.Depart();
     Check(!e.AvailableGear().Any() && !e.Equip(a,0,home) && !e.Unequip(a,0),"No access to locker on mission");
     e.Walk(2);
-    for(int i=0;i<9;i++) e.Advance();
+    e.MoveBy(Corridor.Center(2));
     e.Interact(); e.Interact();
     var drop=e.AvailableGear().Single();
     Check(e.Equip(a,2,drop) && !e.Equip(b,2,drop) && !e.AvailableGear().Any(),"Single field item");
@@ -652,7 +724,7 @@ void TemporaryGear()
     Check(e.Exchange(a,2,b,2) && a.Hp==33 && b.Hp==27 && b.Slot(2).Temporary==drop,"Swap preserves prior item");
     Check(e.Unequip(b,2) && b.Hp==27 && b.MaxHp==30 && !e.Unequip(b,2),"No healing by re-equipping");
     Check(e.Equip(a,3,drop),"Empty charm slot on mission");
-    while(e.CanMove(1)) e.Advance();
+    e.MoveBy(e.Road!.End);
     e.Interact();
     Check(e.Finds==2 && e.AvailableGear().Count()==1,"Treasure awards another item");
     Walk(e,0,2,0);
@@ -728,12 +800,12 @@ static void WoundTurns()
     e.Depart(); e.Walk(1);
     Unit u=e.Team[1];
     u.Poison=3; u.Bleed=2;
-    e.Advance(); e.Advance(-1);
+    e.MoveBy(Corridor.Span); e.MoveBy(-Corridor.Span);
     Check(u.Hp==26 && u.Poison==1 && u.Bleed==0,"Wounds tick in both directions");
-    e.Advance(-1); Check(u.Poison==1,"No tick at boundary");
-    u.Hp=1; e.Advance();
+    e.MoveBy(-Corridor.Span); Check(u.Poison==1,"No tick at boundary");
+    u.Hp=1; e.MoveBy(Corridor.Span);
     Check(u.Poison==0 && u.Hp==1,"Road wounds stop at one HP");
-    u.Poison=2; e.Advance(-1); e.Interact();
+    u.Poison=2; e.MoveBy(-Corridor.Span); e.Interact();
     e.Retreat(); e.CheckIn();
     Check(u.Poison==0 && u.Hp==u.MaxHp,"Inn removes wounds");
 }

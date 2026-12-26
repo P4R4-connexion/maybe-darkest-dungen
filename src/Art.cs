@@ -34,7 +34,14 @@ internal sealed class Art : IDisposable
             using var g = Graphics.FromImage(bg);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(source,new Rectangle(0,0,width,height));
+            if(scene=="hall")
+            {
+                var reverse=images["hall-reverse"]=(Bitmap)bg.Clone();
+                reverse.RotateFlip(RotateFlipType.RotateNoneFlipX);
+            }
         }
+        images["rubble"]=Roadside();
+        images["glow"]=LanternGlow();
         using var team = Load("party");
         using var foes = Load("foes");
         Sprite(team,"knight",   new(29,26,542,599),  new(145,59,323,323));
@@ -65,6 +72,46 @@ internal sealed class Art : IDisposable
         FoeSheet("attack",new(11,102,610,416),new(629,69,597,487),new(24,649,492,545),new(607,649,627,547));
         FoeSheet("hurt",new(69,81,556,491),new(710,76,511,494),new(84,702,446,483),new(633,641,585,581));
         FoeSheet("dodge",new(23,47,626,556),new(680,155,514,407),new(34,680,568,508),new(583,627,651,526));
+    }
+
+    static Bitmap LanternGlow()
+    {
+        var image=Surface(640,384);
+        using var canvas=Graphics.FromImage(image);
+        using var circle=new GraphicsPath();
+        circle.AddEllipse(0,0,image.Width,image.Height);
+        using var light=new PathGradientBrush(circle) {
+            CenterColor=Color.FromArgb(91,255,184,91),
+            SurroundColors=[Color.FromArgb(0,255,170,85)]
+        };
+        canvas.FillPath(light,circle);
+        return image;
+    }
+
+    // A fixed ink silhouette moves past the camera faster than the far wall.
+    static Bitmap Roadside()
+    {
+        var image=Surface(1680,50);
+        using var canvas=Graphics.FromImage(image);
+        canvas.SmoothingMode=SmoothingMode.AntiAlias;
+        using var stone=new SolidBrush(Color.FromArgb(255,23,21,34));
+        using var lit=new SolidBrush(Color.FromArgb(255,54,47,65));
+        using var rim=new Pen(Color.FromArgb(255,21,18,31),3);
+        var random=new Random(91);
+        for(int x=48;x<image.Width-50;x+=random.Next(84,266))
+        {
+            for(int i=0;i<6;i++)
+            {
+                int center=x+random.Next(-45,46), radius=random.Next(11,41);
+                int top=48-random.Next(4,radius);
+                Point[] edge=[new(center-radius,52),new(center-radius*2/3,top+4),
+                    new(center+radius/4,top),new(center+radius,52)];
+                canvas.FillPolygon(stone,edge);
+                canvas.FillPolygon(lit,[edge[1],edge[2],new Point(center-radius/3,top+8)]);
+                canvas.DrawLines(rim,edge);
+            }
+        }
+        return image;
     }
 
     void TeamSheet(string pose,Rectangle knight,Rectangle dragon,Rectangle crossbow,Rectangle priest)

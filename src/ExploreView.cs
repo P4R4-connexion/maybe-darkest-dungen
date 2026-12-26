@@ -9,6 +9,7 @@ internal sealed partial class Storybook
     {
         Run.Walk(next);
         largeMap=bag=false;
+        turnTime=null;
         StopTravel();
     }
     bool HasCampKit => Run.Scene==Scene.Map && Run.CampKits>0;
@@ -30,14 +31,12 @@ internal sealed partial class Storybook
     {
         if(Run.Scene==Scene.Corridor)
         {
-            if(key is Keys.D or Keys.Right or Keys.W or Keys.Up) HoldRoad(key,1);
-            if(key is Keys.A or Keys.Left or Keys.S or Keys.Down) HoldRoad(key,-1);
-            if(key is Keys.E or Keys.Enter or Keys.Space) UseRoadCell();
-            if(key is Keys.Escape or Keys.RButton)
-            {
-                if(Run.Step==0) UseRoadCell();
-                else HoldRoad(key,-1);
-            }
+            if(key==Keys.M) ToggleRoadMap();
+            else if(key is Keys.Escape or Keys.RButton) { StopTravel(); largeMap=false; }
+            else if(largeMap) return true;
+            else if(key is Keys.D or Keys.Right) HoldRoad(key,1);
+            else if(key is Keys.A or Keys.Left) HoldRoad(key,-1);
+            else if(key is Keys.W or Keys.Up or Keys.E or Keys.Enter or Keys.Space) UseRoadObject();
             return true;
         }
         if(Run.Scene==Scene.Event)
@@ -169,6 +168,11 @@ internal sealed partial class Storybook
             Mid(skill.Name,r.X+r.Width/2,644,17,over?Gold:Chalk,true);
         }
         Line(31,696,670,696,Sepia,1.5f);
+        if(Run.Scene==Scene.Corridor)
+        {
+            RoadInstructions(hint);
+            return;
+        }
         Token("potion",54,755,52);
         var drink=new RectangleF(84,727,141,55);
         bool can=CanDrink(u);

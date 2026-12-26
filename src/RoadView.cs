@@ -2,46 +2,70 @@ namespace Bellfall;
 
 internal sealed partial class Storybook
 {
-    internal const int StepMs=520;
-    readonly Dictionary<Keys,int> roadControls=[];
-    long stepStart;
-    int walking;
-    float RoadPosition => Run.Step+walking*Math.Clamp((Now-stepStart)/(float)StepMs,0,1);
-    int Direction => Math.Sign(roadControls.Values.Sum());
+    internal const int ForwardMs=2000, BackwardMs=3000;
+    readonly List<(Keys Key,int Direction)> roadControls=[];
+    long travelSample;
+    readonly int[] travelHp=new int[4];
+    long? turnTime;
+    int Walking => roadControls.Count==0 ? 0 : roadControls[^1].Direction;
+    float RoadPosition => (float)Run.Position/Corridor.Span;
 
-    internal void StopTravel()
-    {
-        roadControls.Clear();
-        walking=0;
-    }
+    internal void StopTravel() => roadControls.Clear();
 
     void HoldRoad(Keys key,int direction)
     {
-        if(walking==0 && !Run.CanMove(direction)) return;
-        roadControls[key]=direction;
-        if(walking!=0 || !Run.CanMove(Direction)) return;
-        walking=Direction;
-        stepStart=Now;
+        TravelTick();
+        if(!Run.CanMove(direction) || roadControls.Any(c=>c.Key==key)) return;
+        roadControls.Add((key,direction));
+        travelSample=Now;
     }
 
-    internal bool Release(Keys key) => roadControls.Remove(key);
-
-    bool TravelTick()
+    internal bool Release(Keys key)
     {
-        if(walking==0) return false;
-        if(Now-stepStart<StepMs) return true;
-        Run.Advance(walking);
-        // Stop on unused objects and doors for an explicit interaction. A tap
-        // commits one tile. Only a still-held control can start the next one.
-        if(Run.CellAt(Run.Step).Available || !Run.CanMove(Direction)) StopTravel();
-        else { walking=Direction; stepStart=Now; }
+        if(!roadControls.Any(c=>c.Key==key)) return false;
+        // A key can be pressed and released entirely between two timer ticks.
+        TravelTick();
+        roadControls.RemoveAll(c=>c.Key==key);
+        if(!Run.CanMove(Walking)) StopTravel();
         return true;
     }
 
-    void UseRoadCell()
+    bool TravelTick()
     {
-        if(walking!=0 || Run.Scene!=Scene.Corridor) return;
+        int direction=Walking;
+        if(Run.Road==null) return false;
+        long now=Now;
+        bool redraw=turnTime.HasValue;
+        if(now-turnTime>=850) turnTime=null;
+        if(direction==0) return redraw;
+        int elapsed=(int)Math.Clamp(now-travelSample,0,Run.Road.Length*BackwardMs);
+        travelSample=now;
+        int speed=direction>0 ? Corridor.Span/ForwardMs : -Corridor.Span/BackwardMs;
+        int before=Run.TravelTurns;
+        Span<int> hp=stackalloc int[Run.Team.Count];
+        for(int i=0;i<hp.Length;i++) hp[i]=Run.Team[i].Hp;
+        Run.MoveBy(elapsed*speed);
+        if(before!=Run.TravelTurns)
+        {
+            turnTime=now;
+            for(int i=0;i<hp.Length;i++) travelHp[i]=Run.Team[i].Hp-hp[i];
+        }
+        if(!Run.CanMove(direction)) StopTravel();
+        return true;
+    }
+
+    void ToggleRoadMap()
+    {
+        TravelTick();
         StopTravel();
+        largeMap=!largeMap;
+    }
+
+    void UseRoadObject()
+    {
+        TravelTick();
+        if(Run.Nearby==Feature.Empty) return;
+        if(Run.Nearby==Feature.Door) StopTravel();
         Run.Interact();
         if(Run.Scene==Scene.Fight)
         {
@@ -52,128 +76,190 @@ internal sealed partial class Storybook
 
     static string RoadToken(Feature feature) => feature switch
     {
-        Feature.Door=>"entry", Feature.Satchel=>"satchel", Feature.Lantern=>"lantern", _=>""
+        Feature.Satchel=>"satchel", Feature.Lantern=>"lantern", _=>""
     };
 
     void RoadScene()
     {
+        var road=Run.Road!;
         float position=RoadPosition;
-        int offset=(int)(position*125)%1620;
-        g.DrawImageUnscaled(art["hall"],-offset,-249);
-        if(offset>180)
-        {
-            int seam=1620-offset;
-            g.DrawImageUnscaled(art["hall"],seam,-249);
-            Stripe(seam-45,0,45,390,C(0x14111e,0),C(0x14111e,240),true);
-            Stripe(seam,0,45,390,C(0x14111e,240),C(0x14111e,0),true);
-        }
-        Stripe(0,0,1440,160,C(0x12121e,244),C(0x12121e,0));
-        Stripe(0,368,1440,124,C(0x14111e,0),C(0x14111e,246));
-        var goal=Expedition.Rooms[Run.Destination];
-        Token(Symbol(Run.Place),54,53,47);
-        Text(Run.Place.Title,92,39,25,Pale,true,false,Kai);
-        Text("来路",93,72,16,Quiet,true);
-        Token(Symbol(goal),1215,53,49);
-        Text(goal.Title,1254,39,25,Pale,true,false,Kai);
-        Text(goal.Category,1255,72,16,Quiet,true);
-        Frame(new(519,21,402,58),Ink,Gold);
-        Mid($"走廊   {Run.Step} / {Run.Steps} 格     ·     探索 {Run.TravelTurns} 回合",720,49,20,Cream,true);
+        // Let the party walk into the camera and out towards the far door.
+        float lead=771-Math.Max(0,85-position*TileWidth)+Math.Max(0,130-(road.Length-position)*TileWidth);
+        int origin=(int)MathF.Round(lead-position*TileWidth);
+        if(focus is not {Alive:true}) focus=Run.Team.First(u=>u.Alive);
+        int living=Run.Team.Count(u=>u.Alive);
+        float behind=lead-(living-1)*RankGap-65;
+        float ahead=lead+72;
+        if(Run.CanMove(-1)) Register(new(0,92,behind,397),()=>HoldRoad(Keys.LButton,-1));
+        if(Run.CanMove(1)) Register(new(ahead,92,1440-ahead,397),()=>HoldRoad(Keys.LButton,1));
 
-        // Objects, flagstones and the wall scroll at different depths.
-        for(int i=0;i<=Run.Steps;i++)
+        RoadBackdrop(origin,road.Length);
+        if(Run.LightTurns>0) g.DrawImageUnscaled(art["glow"],(int)lead-356,85);
+        RoadProps(origin);
+        if(Run.Nearby==Feature.Door) RoadPrompt(origin);
+        RoadParty(lead,position);
+        if(Run.Nearby!=Feature.Door) RoadPrompt(origin);
+        if(Mouse.Y is >92 and <489 && !largeMap && gearMember==null)
         {
-            float x=777+(i-position)*213;
-            if(x< -120 || x>1560) continue;
-            var cell=Run.CellAt(i);
-            bool here=i==Run.Step && walking==0;
-            bool door=cell.Feature==Feature.Door;
-            if(cell.Seen && cell.Available)
-            {
-                float size=door?132:91;
-                Oval(x,386,115,14,C(0x130f1e,153));
-                if(here) Oval(x,342,144,130,C(0xffbf62,34));
-                Token(RoadToken(cell.Feature),x,395-size*.5f,size);
-                if(here)
-                {
-                    var button=new RectangleF(x-77,216,154,182);
-                    Register(button,UseRoadCell);
-                    Frame(new(x-49,door?207:244,98,37),button.Contains(Mouse)?Teal:Ink,Gold,7,false);
-                    Mid(door?"进入  E":"调查  E",x,door?225:262,17,Gold,true);
-                }
-            }
-            var tile=new RectangleF(x-98,412,196,55);
-            int dir=i-Run.Step;
-            bool next=walking==0 && Run.CanMove(dir);
-            if(next) Register(tile,()=>HoldRoad(Keys.LButton,dir));
-            if(here && cell.Available) Register(tile,UseRoadCell);
-            Frame(tile,here?Teal:Ink,here?Gold:next&&tile.Contains(Mouse)?Mint:Sepia,12,false);
-            Mid(door?(i==0?"起点":"终点"):cell.Used?$"第 {i} 格  ·  已调查":$"第 {i} 格",
-                x,439,17,here?Gold:Quiet,true);
+            if(Mouse.X>=0 && Mouse.X<behind && Run.CanMove(-1)) RoadArrow(34,-1);
+            if(Mouse.X>ahead && Mouse.X<1440 && Run.CanMove(1)) RoadArrow(1406,1);
         }
-        int rank=0;
-        foreach(var u in Run.Team.Where(u=>u.Alive))
+
+        var goal=Expedition.Rooms[Run.Destination];
+        Token(Symbol(Run.Place),54,52,45);
+        Text(Run.Place.Title,92,38,25,Pale,true,false,Kai);
+        Text("来路",93,72,16,Quiet,true);
+        Token(Symbol(goal),1200,52,48);
+        Text(goal.Title,1237,38,25,Pale,true,false,Kai);
+        Text("前往  ·  "+goal.Category,1238,72,16,Quiet,true);
+        if(Run.LightTurns>0)
         {
-            float x=596-rank*158;
-            float phase=(position*2+rank*.16f)%1;
-            string pose=walking==0?"":phase switch { <.25f=>"stride", <.5f=>"step", <.75f=>"", _=>"step" };
-            float lift=walking==0?0:6*MathF.Pow(MathF.Sin(phase*MathF.Tau),2);
-            Sprite(u,x,396,162,197,lift,pose);
-            Bar(u,x,399,111,9);
-            if(u.Bleed>0 || u.Poison>0)
-            {
-                string condition=(u.Bleed>0?$"流血 {u.Bleed}  ":"")+(u.Poison>0?$"中毒 {u.Poison}":"");
-                Frame(new(x-69,153,138,34),Ink,Rose,7,false);
-                Mid(condition.Trim(),x,170,16,Rose,true);
-            }
-            rank++;
+            Token("lantern",720,47,61);
+            Mid($"灯火还剩 {Run.LightTurns} 回合",720,95,17,Gold,true);
         }
 
         Footer(491);
         Line(700,517,700,784,Sepia,2);
+        ExploreSheet(focus,true);
         FloorPlan(false);
-        Mid("战利品",1344,528,18,Quiet,true);
-        Token("coin",1314,563,37);
-        Text(Run.Loot.ToString(),1344,562,21,Gold,true);
-        Mid($"装备  {Run.Finds} 件",1344,598,16,Mint,true);
-        Line(1285,621,1404,621,Sepia,2);
-        Token("lantern",1344,675,68);
-        Mid(Run.LightTurns>0?$"灯火  {Run.LightTurns} 回合":"灯火未亮",1344,734,17,Run.LightTurns>0?Gold:Quiet,true);
-        if(Run.LightTurns>0) Mid("每格回复 1",1344,771,16,Mint,true);
+        Button(new(1273,517,143,50),"放大  M",ToggleRoadMap,Ink,18);
+        Mid("探索回合",1344,606,17,Quiet,true);
+        Mid(Run.TravelTurns.ToString(),1344,643,turnTime==null?27:31,turnTime==null?Gold:Pale,true,Numbers);
+        Line(1282,675,1407,675,Sepia,1.5f);
+        Token("coin",1316,712,36);
+        Text(Run.Loot.ToString(),1346,712,21,Gold,true);
+        Mid($"装备  {Run.Finds} 件",1344,762,17,Mint,true);
+        if(largeMap) FullMap();
+    }
 
-        Text("走廊地图",34,536,25,Cream,true,false,Kai);
-        Text("点按走一格，按住连续走。每格结算一回合。",205,536,17,Quiet);
-        float pitch=598f/Run.Steps;
-        Line(52,600,650,600,Sepia,3);
-        for(int i=0;i<=Run.Steps;i++)
+    void RoadInstructions(string? skill)
+    {
+        string prompt=Run.Nearby switch
         {
-            var cell=Run.CellAt(i);
-            float x=52+i*pitch;
-            float d=Math.Min(37,pitch-3);
-            var box=Square(new(x,600),d);
-            Box(box,cell.Seen?Teal:Ink);
-            using var border=new Pen(i==Run.Step?Gold:cell.Seen?Mint:Sepia,2);
-            g.DrawRectangle(border,box);
-            if(cell.Available && (cell.Seen || cell.Feature==Feature.Door))
-                Token(RoadToken(cell.Feature),x,600,d-2);
-            else if(cell.Used) Diamond(x,600,5,Sepia);
-            else if(!cell.Seen) Mid("?",x,600,14,Quiet,true);
+            Feature.Door when Run.Position==0=>"向右出发，或按 W 返回"+Run.Place.Title,
+            Feature.Door=>"按 W 进入"+Expedition.Rooms[Run.Destination].Title,
+            Feature.Lantern=>"点亮提灯，接下来 4 回合每位存活队员每回合恢复 1 点生命",
+            Feature.Satchel=>"遗落的行囊  ·  可以搜寻金币和装备",
+            _=>Run.Note.Length>0?Run.Note:"按住队伍前方或后方的地面行走，松开即停"
+        };
+        Mid(skill??prompt,350,731,18,Gold,true,Sans,633);
+        Mid("A / D  后退或前进      ·      W  调查或进门      ·      I  角色装备",350,773,17,Chalk,true);
+    }
+
+    void RoadArrow(float x,int direction)
+    {
+        for(int n=0;n<2;n++)
+        {
+            float center=x-direction*13*n;
+            Line(center-direction*9,330,center,341,Gold,3);
+            Line(center-direction*9,352,center,341,Gold,3);
         }
-        float marker=52+pitch*position;
-        Shape(Gold,new(marker-9,565),new(marker+9,565),new(marker,578));
-        Cell current=Run.CellAt(Run.Step);
-        string label=current.Feature switch {
-            Feature.Door=>Run.Step==0?"返回起点":"进入房间",
-            Feature.Lantern=>"点亮提灯",Feature.Satchel=>"搜索行囊",_=>"调查" };
-        string hint=walking!=0?(Run.Note.Length==0?"行进中":Run.Note):current.Available?current.Feature switch {
-            Feature.Door=>Run.Step==0?"按 D 或 → 出发，按 E 返回原房间":$"按 E 进入{goal.Title}",
-            Feature.Lantern=>"旧提灯    ·    点亮后，接下来 4 格每人每格恢复 1 点生命",
-            _=>"遗落的行囊    ·    可以在此搜索战利品" }:
-            Run.Note.Length>0?Run.Note:"按 A / D 或 ← / → 移动，遇到物件会停步";
-        Mid(hint,350,660,19,Gold,true,Sans,639);
-        Button(new(32,712,190,64),"←  后退  A",()=>HoldRoad(Keys.LButton,-1),
-            walking<0?Teal:Ink,20,Run.CanMove(-1));
-        Button(new(240,712,219,64),label+"  E",UseRoadCell,Teal,20,current.Available && walking==0);
-        Button(new(477,712,190,64),"D  前进  →",()=>HoldRoad(Keys.LButton,1),
-            walking>0?Teal:Ink,20,Run.CanMove(1));
+    }
+
+    const int TileWidth=712, ArchX=1130, RearDoor=528, RankGap=165;
+
+    // Only the end panels contain arches. Alternate the seamless, doorless
+    // wall section in between, so a painted doorway always means a real exit.
+    void RoadBackdrop(int origin,int count)
+    {
+        int join=origin-RearDoor+ArchX;
+        var hall=art["hall"];
+        var reverse=art["hall-reverse"];
+        g.DrawImageUnscaled(reverse,join-hall.Width,-249);
+        for(int i=0;i<count-2;i++,join+=TileWidth)
+        {
+            if(join+TileWidth<=0 || join>=1440) continue;
+            var state=g.Save();
+            g.SetClip(new Rectangle(join,0,TileWidth,491));
+            if(i%2==0) g.DrawImageUnscaled(hall,join,-249);
+            else g.DrawImageUnscaled(reverse,join+TileWidth-hall.Width,-249);
+            g.Restore(state);
+        }
+        g.DrawImageUnscaled(hall,join,-249);
+        Stripe(0,0,1440,171,C(0x12121e,246),C(0x12121e,0));
+        Stripe(0,352,1440,141,C(0x14111e,0),C(0x14111e,246));
+        Stripe(0,0,205,491,C(0x100d1b,170),C(0x100d1b,0),true);
+        Stripe(1235,0,205,491,C(0x100d1b,0),C(0x100d1b,170),true);
+        var foreground=art["rubble"];
+        int scroll=(int)((686-origin)*1.3f)%foreground.Width;
+        g.DrawImageUnscaled(foreground,-scroll,442);
+        g.DrawImageUnscaled(foreground,foreground.Width-scroll,442);
+    }
+
+    // Even at the last moment of interaction keep the item clear of the leader.
+    static int PropX(int origin,int i) => origin+134+TileWidth*Corridor.Reach/Corridor.Span+i*TileWidth+TileWidth/2;
+
+    void RoadProps(int origin)
+    {
+        for(int i=0;i<Run.Road!.Length;i++)
+        {
+            int x=PropX(origin,i);
+            if(x< -100 || x>1540) continue;
+            var cell=Run.CellAt(i);
+            if(!cell.Available) continue;
+            bool lamp=cell.Feature==Feature.Lantern;
+            bool nearby=Run.Nearby==cell.Feature && i==Run.Position/Corridor.Span;
+            if(lamp || nearby) g.DrawImage(art["glow"],x-150,215,300,244);
+            Oval(x,396,145,16,C(0x120e1b,136));
+            Token(RoadToken(cell.Feature),x,341,lamp?134:129);
+        }
+    }
+
+    void RoadParty(float lead,float position)
+    {
+        int rank=0;
+        for(int i=0;i<Run.Team.Count;i++)
+        {
+            var u=Run.Team[i];
+            if(!u.Alive) continue;
+            float x=lead-rank*RankGap;
+            var bounds=new RectangleF(x-73,196,146,270);
+            Register(bounds,()=>focus=u);
+            bool selected=focus==u;
+            if(selected || bounds.Contains(Mouse))
+                Oval(x,407,149,22,C(0xffd896,30),selected?Gold:Mint,2);
+            float phase=(position*3.5f+rank*.16f)%1;
+            string pose=Walking==0?"":phase switch { <.25f=>"stride", <.5f=>"step", <.75f=>"", _=>"step" };
+            float lift=Walking==0?0:5*MathF.Pow(MathF.Sin(phase*MathF.Tau),2);
+            Sprite(u,x,405,178,222,lift,pose);
+            Bar(u,x,439,132,11);
+            if(u.Bleed>0 || u.Poison>0)
+            {
+                string condition=(u.Bleed>0?$"流血 {u.Bleed}  ":"")+(u.Poison>0?$"中毒 {u.Poison}":"");
+                Frame(new(x-69,136,138,34),Ink,Rose,7,false);
+                Mid(condition.Trim(),x,153,16,Rose,true);
+            }
+            if(turnTime is long started && travelHp[i]!=0)
+            {
+                float y=193-(Now-started)*.012f;
+                string change=travelHp[i].ToString("+0;-0");
+                Mid(change,x+1,y+2,26,Ink,true,Numbers);
+                Mid(change,x,y,26,travelHp[i]>0?Mint:Rose,true,Numbers);
+            }
+            rank++;
+        }
+    }
+
+    void RoadPrompt(int origin)
+    {
+        var feature=Run.Nearby;
+        if(feature==Feature.Empty) return;
+        bool door=feature==Feature.Door;
+        bool back=Run.Position==0;
+        int x=door ? origin-RearDoor+(back?0:2*ArchX+(Run.Road!.Length-2)*TileWidth)
+            : PropX(origin,Run.Position/Corridor.Span);
+        string label=feature switch
+        {
+            Feature.Door=>back?"返回":"进入",
+            Feature.Lantern=>"点亮提灯",
+            _=>"搜索行囊"
+        };
+        var target=door ? new RectangleF(x-142,108,284,283) : new RectangleF(x-76,266,152,142);
+        var tip=new RectangleF(x-87,door?104:191,174,46);
+        Register(target,UseRoadObject);
+        Register(tip,UseRoadObject);
+        Frame(tip,target.Contains(Mouse)||tip.Contains(Mouse)?Teal:Ink,Gold,8);
+        Mid(label+"   W",x,tip.Top+22,19,Gold,true);
+        Shape(Gold,new(x-7,tip.Bottom+2),new(x+7,tip.Bottom+2),new(x,tip.Bottom+11));
     }
 }

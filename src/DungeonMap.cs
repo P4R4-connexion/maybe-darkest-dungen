@@ -20,6 +20,17 @@ internal sealed partial class Storybook
 
     static RectangleF Square(PointF p,float d) => new(p.X-d/2,p.Y-d/2,d,d);
 
+    // One square per actual corridor tile. Project the walkable distance from
+    // the edge of one room to the other, in either direction on either axis.
+    static PointF AlongRoad(int a,int b,bool full,float progress)
+    {
+        var p=RoomCenter(a,full); var q=RoomCenter(b,full);
+        float padding=RoomSize(full)/2/(Math.Abs(q.X-p.X)+Math.Abs(q.Y-p.Y));
+        return Between(p,q,padding+progress*(1-2*padding));
+    }
+
+    static float RoomSize(bool full) => full?76:34;
+
     static RectangleF RoomLabel(int i)
     {
         var room=Expedition.Rooms[i];
@@ -40,8 +51,9 @@ internal sealed partial class Storybook
         using var grid=new Pen(C(0xb29daa,18));
         for(float x=rect.Left+10;x<rect.Right;x+=pitch) g.DrawLine(grid,x,rect.Top,x,rect.Bottom);
         for(float y=rect.Top+7;y<rect.Bottom;y+=pitch) g.DrawLine(grid,rect.Left,y,rect.Right,y);
-        float size=full?80:42;
+        float size=RoomSize(full);
         int over=-1;
+        string? tileHint=null;
         for(int i=0;i<Expedition.Rooms.Length;i++)
         {
             var bounds=Square(RoomCenter(i,full),size+11);
@@ -61,32 +73,17 @@ internal sealed partial class Storybook
             bool next=a==Run.Here || b==Run.Here;
             int to=a==Run.Here?b:a;
             bool path=next && (active || (moving && Run.Destination==to));
-            bool explored=Run.Traversed(a,b);
-            Color stone=path ? (over==to?C(0xc1f1d8):C(0x83bfae)) :
-                explored ? C(0xb69872) : C(0x5e5866);
             bool vertical=p.X==q.X;
             float along=Math.Abs(p.X-q.X)+Math.Abs(p.Y-q.Y);
-            float width=full?23:11;
-            float start=size*.47f;
-            float length=along-2*start;
+            int tiles=Expedition.TileCount(a,b);
+            float length=along-size;
+            float width=Math.Min(full?26:13,length/tiles-1);
             PointF mid=Between(p,q,.5f);
             var hall=vertical?new RectangleF(mid.X-width/2,mid.Y-length/2,width,length)
                 :new RectangleF(mid.X-length/2,mid.Y-width/2,length,width);
             var outside=hall; outside.Inflate(2,2);
             Box(outside,C(0x100f18));
-            Box(hall,Color.FromArgb(65,stone));
-            int tiles=Expedition.Distance(a,b)/3-1;
-            for(int step=0;step<tiles;step++)
-            {
-                var cell=hall;
-                float part=length/tiles;
-                if(vertical) { cell.Y+=step*part; cell.Height=part; }
-                else { cell.X+=step*part; cell.Width=part; }
-                cell.Inflate(-1,-1);
-                Box(cell,stone);
-                cell.Inflate(-2,-2);
-                Box(cell,C(0x1e1929,92));
-            }
+            Box(hall,path?C(0x30444a):C(0x302b38));
             if(active && next)
             {
                 var bounds=hall;
@@ -94,18 +91,37 @@ internal sealed partial class Storybook
                 if(bounds.Contains(Mouse)) over=to;
                 Register(bounds,()=>BeginWalk(to));
             }
+            for(int i=0;i<tiles;i++)
+            {
+                var tile=Run.ChartedCell(a,b,i);
+                var center=AlongRoad(a,b,full,(i+.5f)/tiles);
+                var box=Square(center,width);
+                bool walked=tile?.Crossed==true;
+                Color rim=path ? over==to?Pale:Mint : walked?Gold:C(0x5e5866);
+                Box(box,rim);
+                box.Inflate(full?-2:-1,full?-2:-1);
+                Box(box,walked ? C(0xb09981) : path?C(0x334a52):C(0x302d3a));
+                if(tile is {Seen:true, Available:true})
+                {
+                    if(full) Token(RoadToken(tile.Feature),center.X,center.Y,width);
+                    else Diamond(center.X,center.Y,width*.31f,tile.Feature==Feature.Lantern?Gold:Pale);
+                    if(full && box.Contains(Mouse))
+                        tileHint=tile.Feature==Feature.Lantern?"旧提灯  ·  靠近后按 W 点亮":"遗落的行囊  ·  靠近后按 W 搜索";
+                }
+            }
         }
 
         for(int i=0;i<Expedition.Rooms.Length;i++)
         {
             PointF center=RoomCenter(i,full);
             bool here=Run.Here==i && !moving;
+            bool goal=moving && i==Run.Destination;
             bool near=active && Run.Neighbor(i);
             bool seen=Run.Visited.Contains(i);
             bool known=Run.Known(i);
             var room=Expedition.Rooms[i];
-            Color wall=here?Gold:near?(over==i?Pale:Mint):seen?C(0xb1987d):known?C(0x9f9096):C(0x5a5663);
-            Color floor=here?C(0x785437):near?C(0x3e5555):seen?C(0x483b3e):C(0x302e3a);
+            Color wall=here?Gold:goal?Mint:near?(over==i?Pale:Mint):seen?C(0xb1987d):known?C(0x9f9096):C(0x5a5663);
+            Color floor=here?C(0x785437):near||goal?C(0x3e5555):seen?C(0x483b3e):C(0x302e3a);
             var r=Square(center,size);
             var shadow=r;
             shadow.Inflate(2,2);
@@ -156,15 +172,21 @@ internal sealed partial class Storybook
         }
         if(moving)
         {
-            var from=RoomCenter(Run.Here,full); var to=RoomCenter(Run.Destination,full);
-            var spot=Between(from,to,RoadPosition/Run.Steps);
-            float d=full?14:9;
-            Oval(spot.X,spot.Y,d*2.1f,d*2.1f,Ink,Gold,2);
-            Diamond(spot.X,spot.Y,d*.64f,Pale);
+            var spot=AlongRoad(Run.Here,Run.Destination,full,RoadPosition/Run.Road!.Length);
+            // Point at the road from the side, leaving the active tile readable.
+            bool vertical=Run.Place.X==Expedition.Rooms[Run.Destination].X;
+            float d=full?12:7;
+            float x=spot.X-(vertical?2.45f*d:0), y=spot.Y-(vertical?0:2.45f*d);
+            if(vertical) Shape(Gold,new(x,y-d),new(x,y+d),new(x+1.85f*d,y));
+            else Shape(Gold,new(x-d,y),new(x+d,y),new(x,y+1.85f*d));
+            Oval(x,y,d*2.1f,d*2.1f,Ink,Gold,2);
+            Diamond(x,y,d*.65f,Pale);
         }
         if(full)
         {
-            string status=over>=0?RoomHint(over):"点击相邻房间或走廊前进，按 M 收起地图";
+            string status=tileHint ?? (moving?
+                $"{Run.Place.Title}   →   {Expedition.Rooms[Run.Destination].Title}     ·     沿途 {Run.Road!.Length} 格，每格 1 回合":
+                over>=0?RoomHint(over):"点击相邻房间或走廊前进，按 M 收起地图");
             Mid(status,720,748,20,Chalk,true);
         }
         else if(over>=0 && active) hoverRoom=over;
@@ -176,7 +198,8 @@ internal sealed partial class Storybook
         var r=Expedition.Rooms[i];
         string hint=i==Run.Here ? "当前位置" : !Run.Neighbor(i) ? "不相邻" :
             r.IsBoss&&!Run.HasKey ? "缺少铜钥匙" : Run.Visited.Contains(i) ? "可折返" : "点击前往";
-        return $"{r.Title}  ·  {r.Category}  ·  {hint}";
+        string distance=Run.Neighbor(i)?$"  ·  {Expedition.TileCount(Run.Here,i)} 格":"";
+        return $"{r.Title}  ·  {r.Category}{distance}  ·  {hint}";
     }
 
     void FullMap()

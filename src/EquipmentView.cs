@@ -9,11 +9,12 @@ internal sealed partial class Storybook
     const int GearPageSize=4;
     bool CanInspectGear=> !confirm && (Run.Scene switch {
         Scene.Inn=>true,Scene.Map=>!campPrompt && !largeMap,
-        Scene.Corridor=>walking==0,Scene.Fight=>Ready,_=>false });
+        Scene.Corridor=>Walking==0 && !largeMap,Scene.Fight=>Ready,_=>false });
 
     void OpenGear()
     {
         if(!CanInspectGear) return;
+        if(Run.Scene==Scene.Corridor) StopTravel();
         Unit u=Run.Scene switch {
             Scene.Inn when swap>=0=>Run.Team[swap], Scene.Fight=>Run.Fight!.Current!,
             Scene.Map or Scene.Corridor when focus!=null && Run.Team.Contains(focus)=>focus,

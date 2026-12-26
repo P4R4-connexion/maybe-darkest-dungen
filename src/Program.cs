@@ -39,7 +39,7 @@ internal sealed class GameWindow : Form
 
     public GameWindow()
     {
-        Text = "沉钟之下    ·    Bellfall 0.4";
+        Text = "沉钟之下    ·    Bellfall 0.4.1";
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.None;
         var area = Screen.PrimaryScreen!.WorkingArea;

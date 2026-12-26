@@ -93,16 +93,6 @@ internal sealed partial class Expedition
 
     public int CampKits { get; private set; }
     public const int CampHeal=10;
-    public int Destination { get; private set; } = -1;
-    readonly Dictionary<(int,int),Corridor> paths=[];
-    public Corridor? Road { get; private set; }
-    public int Step { get; private set; }
-    public int Steps => Road?.Length ?? 0;
-    public int TravelTurns { get; private set; }
-    public int LightTurns { get; private set; }
-    public Cell CellAt(int index) => Road!.At(index,Here>Destination);
-    public bool CanMove(int direction) => Scene==Scene.Corridor && direction is -1 or 1
-        && Step+direction>=0 && Step+direction<=Steps;
     public Encounter? Event => Scene==Scene.Event ? Encounters[Here] : null;
     bool surveyed;
     public string CampBlock =>
@@ -122,8 +112,6 @@ internal sealed partial class Expedition
     public bool Neighbor(int to) => Links.Contains((Here,to)) || Links.Contains((to,Here));
     public bool Known(int i) => surveyed || Rooms[i].IsBoss || Visited.Contains(i) || Links.Any(e =>
         (e.A==i && Visited.Contains(e.B)) || (e.B==i && Visited.Contains(e.A)));
-    public static int Distance(int a,int b) =>
-        12*(Math.Abs(Rooms[a].X-Rooms[b].X)+Math.Abs(Rooms[a].Y-Rooms[b].Y));
 
     public void Depart()
     {
@@ -135,7 +123,7 @@ internal sealed partial class Expedition
         Visited.Add(0);
         paths.Clear();
         Road=null;
-        Here=Loot=Wins=Prize=Step=TravelTurns=LightTurns=GearBroughtHome=0;
+        Here=Loot=Wins=Prize=Position=TravelTurns=LightTurns=GearBroughtHome=0;
         Destination=-1;
         surveyed=false;
         // The entrance event automatically hands out this trip's supplies.
@@ -178,75 +166,13 @@ internal sealed partial class Expedition
         return gain;
     }
 
-    public void Walk(int next)
-    {
-        if (Scene!=Scene.Map || !Neighbor(next)) return;
-        if (Rooms[next].IsBoss && !HasKey)
-        {
-            Note="祭坛上了锁，请先去西北的守钟人小屋。";
-            return;
-        }
-        Destination=next;
-        var key=Passage(Here,next);
-        if(!paths.TryGetValue(key,out var road)) paths[key]=road=new Corridor(Distance(Here,next));
-        Road=road;
-        Step=0;
-        Scout();
-        Note="每走一格经过一回合";
-        Scene=Scene.Corridor;
-    }
-
-    void Scout()
-    {
-        for(int i=Math.Max(0,Step-3);i<=Math.Min(Steps,Step+3);i++) CellAt(i).Seen=true;
-    }
-
-    // One committed tile, in either direction, is exactly one turn. Neither
-    // interpolation frames nor inspecting/using an object advance status timers.
-    public void Advance(int direction=1)
-    {
-        if(!CanMove(direction)) return;
-        Step+=direction;
-        TravelTurns++;
-        Scout();
-        int loss=Team.Sum(u=>u.TickWounds());
-        Note=loss>0?$"流血与中毒共损失 {loss} 点生命  ":"";
-        if(LightTurns>0)
-        {
-            LightTurns--;
-            int healed=Restore(1);
-            Note+=$"灯火回暖，全队共恢复 {healed} 点生命";
-        }
-    }
-
-    public void Interact()
-    {
-        if(Scene!=Scene.Corridor) return;
-        var cell=CellAt(Step);
-        if(!cell.Available) return;
-        switch(cell.Feature)
-        {
-            case Feature.Lantern:
-                LightTurns=4;
-                Note="点亮提灯，接下来 4 格每位存活队员每格恢复 1 点生命";
-                break;
-            case Feature.Satchel:
-                Loot+=3;
-                Note=$"行囊中找到 3 金币和「{FindGear().Name}」，按 I 查看";
-                break;
-            case Feature.Door:
-                EnterDoor();
-                return;
-            default: return;
-        }
-        cell.Used=true;
-    }
-
     void EnterDoor()
     {
+        bool returning=Position==0;
         Road=null;
+        Position=0;
         Scene=Scene.Map;
-        if(Step==0)
+        if(returning)
         {
             Destination=-1;
             Note=$"折返到{Place.Title}。";
@@ -254,7 +180,6 @@ internal sealed partial class Expedition
         }
         traversed.Add(Passage(Here,Destination));
         Here=Destination;
-        Step=0;
         Destination=-1;
         if (Visited.Contains(Here))
         {

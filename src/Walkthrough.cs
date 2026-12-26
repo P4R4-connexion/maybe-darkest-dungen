@@ -42,14 +42,14 @@ internal static class Walkthrough
             }
             void FinishRoad()
             {
-                for(int i=0;i<game.Steps && game.Step<game.Steps;i++)
-                {
-                    ui.Key(Keys.D);
-                    Elapse(Storybook.StepMs);
-                    ui.Release(Keys.D);
-                }
-                Check(game.Scene==Scene.Corridor && game.Step==game.Steps,"抵达终点，等待进门");
-                ui.Key(Keys.E);
+                var road=game.Road!;
+                int turns=game.TravelTurns;
+                ui.Key(Keys.D);
+                Elapse(Storybook.ForwardMs*road.Length+500);
+                ui.Release(Keys.D);
+                Check(game.Scene==Scene.Corridor && game.Position==road.End && game.TravelTurns==turns+road.Length,
+                    "长按可经过路上物件，每个地图小格结算一次，门前等候");
+                ui.Key(Keys.W);
             }
             void FirstChoice(int next)
             {
@@ -83,7 +83,7 @@ internal static class Walkthrough
                 }
                 Check(game.Scene==Scene.Spoils,"胜利结算");
             }
-            File.WriteAllText(log,"Bellfall 0.4"+Environment.NewLine);
+            File.WriteAllText(log,"Bellfall 0.4.1"+Environment.NewLine);
             using (var window=new GameWindow())
             {
                 window.ClientSize=new Size(1024,660);
@@ -108,35 +108,81 @@ internal static class Walkthrough
             Check(game.CampKits==1 && game.Scene==Scene.Map,"入口全队满血，查看扎营不会浪费用品");
             ui.Key(Keys.Escape);
             StartWalk(1);
+            const int forward=Storybook.ForwardMs, backward=Storybook.BackwardMs, tile=Corridor.Span;
             Elapse(5000);
-            Check(game.Step==0 && game.TravelTurns==0,"走廊静止不消耗回合");
+            Check(game.Position==0 && game.TravelTurns==0,"走廊静止不消耗回合");
+            Shot("entrance");
+            Click(191,293);
+            Check(game.Scene==Scene.Corridor && game.Position==0,"入口前点队尾角色不会误触返回门");
+            Click(686,293);
             ui.Key(Keys.Right);
-            Elapse(Storybook.StepMs/2);
-            Check(game.Step==0 && game.TravelTurns==0,"半格动画不提前结算");
-            Shot("walking");
-            Elapse(Storybook.StepMs/2);
-            Elapse(Storybook.StepMs);
-            Elapse(Storybook.StepMs);
+            now+=forward/10;
             ui.Release(Keys.Right);
-            Check(game.Step==3 && game.Here==0 && game.TravelTurns==3,"按住前进，在提灯前停步");
-            Shot("hallway");
-            Click(776,346);
-            Check(game.LightTurns==4,"点击走廊提灯");
-            Click(123,744);
+            Elapse(5000);
+            Check(game.Position==tile/10 && game.TravelTurns==0,"两帧间短按只移动实际按住的距离，松手后不补步");
+            ui.Key(Keys.W); ui.Key(Keys.S); ui.Key(Keys.Up);
+            Elapse(900);
+            Check(game.Position==tile/10 && game.Scene==Scene.Corridor,"W 和上键只用于交互，纵向键不带动队伍");
+            ui.Key(Keys.D);
+            Elapse(forward*4/10);
+            Check(game.Position==tile/2 && game.TravelTurns==0,"半格位置保留，未提前结算");
+            Shot("walking");
+            ui.Key(Keys.A);
+            Elapse(backward/4);
+            Check(game.Position==tile/4 && game.TravelTurns==0,"格内立即后退，不会先走完整格");
+            ui.Release(Keys.A);
+            Elapse(forward/4);
+            ui.StopTravel();
+            Elapse(3500);
+            Check(game.Position==tile/2 && game.TravelTurns==0,"松开反向键恢复原方向，失焦停在原地");
+            ui.Key(Keys.I);
+            ui.Key(Keys.D); Elapse(forward); ui.Release(Keys.D);
+            ui.Key(Keys.Escape);
+            Check(game.Position==tile/2 && game.TravelTurns==0,"半途查看装备不会移动或结算");
+            Click(1330,346);
+            Elapse(forward/2);
+            Check(game.Position==tile && game.TravelTurns==1,"按住场景前方，跨完一个地图小格后结算");
+            Elapse(forward/2);
             ui.Release(Keys.LButton);
-            Elapse(Storybook.StepMs);
-            Elapse(3000);
-            Check(game.Step==2 && game.LightTurns==3 && game.TravelTurns==4,"鼠标点按后退一格，停留不重复结算");
+            Check(game.Position==Corridor.Center(1) && game.Nearby==Feature.Lantern && game.TravelTurns==1,"松手停在提灯旁");
+            Shot("hallway");
+            ui.Key(Keys.M);
+            Shot("passage-map");
+            ui.Key(Keys.W); Click(720,395); ui.Key(Keys.A); Elapse(backward);
+            ui.Key(Keys.Escape);
+            Check(game.Position==Corridor.Center(1) && game.LightTurns==0 && game.Destination==1,
+                "走廊大地图只读，不会切换路线或调查物件");
+            Click(1083,346); ui.Release(Keys.LButton);
+            Check(game.LightTurns==4 && game.TravelTurns==1,"点击场景中的提灯，调查本身不消耗回合");
             Shot("lantern");
             ui.Key(Keys.Space); ui.Key(Keys.Enter);
-            Check(game.Step==2 && game.TravelTurns==4,"空格和回车无法跳过道路");
+            Check(game.Position==Corridor.Center(1) && game.TravelTurns==1,"已用物件不可重复领取，空格和回车不跳过道路");
+            ui.Key(Keys.D);
+            Elapse(forward*2);
+            ui.Release(Keys.D);
+            Check(game.Position==Corridor.Center(3) && game.Finds==0 && game.TravelTurns==3 && game.LightTurns==2,
+                "持续前进经过行囊，既不截停也不自动搜取");
+            Click(61,333);
+            Elapse(backward);
+            ui.Release(Keys.LButton);
+            Elapse(3000);
+            Check(game.Position==Corridor.Center(2) && game.Nearby==Feature.Satchel && game.TravelTurns==4 && game.LightTurns==1,
+                "按住队伍后方，从下一格中央退一格回到行囊，灯火扣一回合");
+            Shot("satchel");
+            ui.Key(Keys.D);
+            Elapse(forward*2);
+            ui.Release(Keys.D);
+            Check(game.Position==game.Road!.End && game.Scene==Scene.Corridor && game.TravelTurns==6 && !game.Traversed(0,1),
+                "到达目标门不自动进入或提前触发遭遇");
+            Shot("door");
             ui.Key(Keys.A);
-            Elapse(Storybook.StepMs); Elapse(Storybook.StepMs);
+            Elapse(backward*4);
             ui.Release(Keys.A);
-            Check(game.Step==0 && game.Scene==Scene.Corridor && game.TravelTurns==6,"退到起点等待交互");
-            ui.Key(Keys.E);
+            Check(game.Position==0 && game.Scene==Scene.Corridor && game.TravelTurns==10 && game.LightTurns==0,
+                "完整后退也按四格结算，退到来路等候交互");
+            Click(157,125); ui.Release(Keys.LButton);
             Check(game.Scene==Scene.Map && game.Destination<0 && game.Here==0 &&
-                !game.Traversed(0,1) && game.Visited.Count==1,"起点交互折返门厅");
+                !game.Traversed(0,1) && game.Visited.Count==1,"点击起点门折返门厅");
             Room(1); Shot("battle");
             Check(game.Scene==Scene.Fight && game.Fight!=null,"战斗房间触发遭遇");
             var firstBattle=game.Fight!;
@@ -230,9 +276,68 @@ internal static class Walkthrough
             Check(ui.Run.Scene==Scene.Inn && ui.Run.Trips==0,"开启新局");
             VerifyActions(folder,Check);
             VerifyGear(folder,Check);
+            VerifyLongRoad(folder,Check);
             return 0;
         }
         catch(Exception e) { File.AppendAllText(log,e.ToString()); return 1; }
+    }
+
+    static void VerifyLongRoad(string folder,Action<bool,string> check)
+    {
+        long now=0;
+        using var ui=new Storybook(()=>now,seed:0);
+        var game=ui.Run;
+        void Elapse(int ms) { now+=ms; ui.Tick(); }
+        void Shot(string name) => ui.Draw().Save(Path.Combine(folder,name+".png"),ImageFormat.Png);
+        ui.Key(Keys.Enter);
+        // Isolate the two-section passage from the intervening room encounters.
+        game.Visited.UnionWith([2,6,14]);
+        foreach(int next in new[]{2,6,14})
+        {
+            game.Walk(next);
+            game.MoveBy(game.Road!.End);
+            game.Interact();
+        }
+        int turns=game.TravelTurns;
+        ui.Key(Keys.D); ui.Release(Keys.D);
+        Elapse(2000);
+        check(game.Here==14 && game.Destination==15 && game.Road?.Length==8 && game.Position==0,
+            "向右选择封存库，选房动作不会沿着八格长廊自动行走");
+        game.Team[0].Poison=3;
+        game.Team[1].Bleed=2;
+        ui.Key(Keys.D); Elapse(Storybook.ForwardMs+130);
+        Shot("travel-effects");
+        check(game.TravelTurns==turns+1 && game.Team[0].Poison==2 && game.Team[1].Bleed==1,
+            "横向长廊小格与中毒、流血计时同步");
+        Elapse(Storybook.ForwardMs/2-130);
+        ui.Key(Keys.W);
+        check(game.LightTurns==4 && game.Position==Corridor.Center(1),"按住前进时也能用 W 点亮经过的提灯");
+        Elapse(Storybook.ForwardMs);
+        ui.Key(Keys.M);
+        Elapse(Storybook.ForwardMs*3);
+        ui.Key(Keys.M);
+        Elapse(Storybook.ForwardMs);
+        ui.Release(Keys.D);
+        check(game.Position==Corridor.Center(2) && game.TravelTurns==turns+2 && game.Nearby==Feature.Satchel,
+            "移动中展开地图原地暂停，收起后等待新的方向输入");
+        ui.Key(Keys.W);
+        ui.Key(Keys.D); Elapse(Storybook.ForwardMs*3+400);
+        ui.Release(Keys.D);
+        Shot("long-hall");
+        ui.Key(Keys.M); Shot("long-map"); ui.Key(Keys.M);
+        check(game.Position==Corridor.Center(5)+1200 && game.TravelTurns==turns+5 && game.LightTurns==0 &&
+            game.Finds==1 && !game.CellAt(5).Used && !game.CellAt(6).Seen,
+            "单帧经过多格逐格结算，长廊后半段独立保留物件和侦察记录");
+        ui.Key(Keys.D); Elapse(Storybook.ForwardMs*4);
+        ui.Release(Keys.D);
+        check(game.Position==game.Road!.End && game.TravelTurns==turns+8 && game.Here==14 && game.Finds==1,
+            "八个地图小格恰好消耗八回合，不自动领取宝藏");
+        ui.Key(Keys.W);
+        check(game.Here==15 && game.Traversed(14,15) && game.Finds==2,"W 开门才发放封存库奖励");
+        ui.Key(Keys.A); ui.Release(Keys.A);
+        ui.Key(Keys.D); Elapse(Storybook.ForwardMs*3/2); ui.Release(Keys.D);
+        check(game.Here==15 && game.Destination==14 && game.Nearby==Feature.Satchel && game.CellAt(5).Used,
+            "地图向左选原路，场景仍向右前进，路格、物件与调查记录反向对应");
     }
 
     static void VerifyGear(string folder,Action<bool,string> check)
@@ -247,12 +352,9 @@ internal static class Walkthrough
             ui.Mouse=new(x,y);
             ui.Draw().Save(Path.Combine(folder,name+".png"),ImageFormat.Png);
         }
-        void Move(int count,Keys key)
+        void Forward(int ms)
         {
-            for(int i=0;i<count;i++)
-            {
-                ui.Key(key); ui.Release(key); now+=Storybook.StepMs; ui.Tick();
-            }
+            ui.Key(Keys.D); now+=ms; ui.Tick(); ui.Release(Keys.D);
         }
         Click(980,48);
         Shot("equipment",1080,263);
@@ -266,8 +368,8 @@ internal static class Walkthrough
         ui.Key(Keys.Enter);
         var original=first.Slot(0); var peer=second.Slot(0);
         ui.Key(Keys.A);
-        Move(9,Keys.D); ui.Key(Keys.E);
-        check(game.Finds==1 && game.Step==9,"主动调查走廊行囊获得首件装备");
+        Forward(Storybook.ForwardMs*5/2); ui.Key(Keys.W);
+        check(game.Finds==1 && game.Position==Corridor.Center(2),"主动调查走廊行囊获得首件装备");
         ui.Key(Keys.I);
         Shot("field-gear",1033,265);
         Click(1033,265);
@@ -277,13 +379,13 @@ internal static class Walkthrough
         Click(1156,261);
         check(first.Slot(0)==peer && second.Slot(0)==original,"队员在走廊互换武器");
         ui.Key(Keys.Escape);
-        Move(3,Keys.D);ui.Key(Keys.E);
+        Forward(Storybook.ForwardMs*2); Click(1210,224);
         check(game.Scene==Scene.Map && game.Finds==2,"宝藏房装备进入本趟物品栏");
         ui.Key(Keys.Escape);ui.Key(Keys.Enter);ui.Key(Keys.Enter);
         check(game.Scene==Scene.Inn && first.Slot(0)==original && second.Slot(0)==peer &&
             first.Slot(2).Temporary==null && game.AvailableGear().Any(g=>g.Name=="余烬之戒"),
             "回酒馆恢复出发配置，拾取装备入库");
-        ui.Key(Keys.Enter);ui.Key(Keys.W);Move(12,Keys.D);ui.Key(Keys.E);
+        ui.Key(Keys.Enter);ui.Key(Keys.W);Forward(Storybook.ForwardMs*4);ui.Key(Keys.W);
         ui.Key(Keys.I);
         var acting=game.Fight!.Current;
         Shot("combat-stats");
@@ -299,7 +401,7 @@ internal static class Walkthrough
         var game=ui.Run;
         ui.Key(Keys.Enter);
         game.Walk(1);
-        while(game.CanMove(1)) game.Advance();
+        game.MoveBy(game.Road!.End);
         game.Interact();
         var battle=game.Fight!;
         var drawn=new HashSet<string>();

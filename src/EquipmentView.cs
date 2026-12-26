@@ -8,7 +8,7 @@ internal sealed partial class Storybook
     string gearNotice="";
     const int GearPageSize=4;
     bool CanInspectGear=> !confirm && (Run.Scene switch {
-        Scene.Inn=>true,Scene.Map=>!campPrompt && !largeMap,
+        Scene.Inn=>doorTime<0,Scene.Map=>!campPrompt && !largeMap,
         Scene.Corridor=>walking==0,Scene.Fight=>Ready,_=>false });
 
     void OpenGear()

@@ -56,6 +56,7 @@ internal sealed partial class Storybook
 
     public bool Tick(bool finishEffect=false)
     {
+        if (Run.Scene==Scene.Inn) return InnTick(finishEffect);
         if (Run.Scene==Scene.Corridor) return TravelTick();
         if (!pending || confirm) return false;
         if (!finishEffect && Now-actionStart<ActionMs) return true;

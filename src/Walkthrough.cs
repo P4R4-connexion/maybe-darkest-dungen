@@ -5,6 +5,23 @@ namespace Bellfall;
 // Offscreen smoke test of the actual renderer, input hit regions and game loop.
 internal static class Walkthrough
 {
+    static void CrossDoor(Storybook ui)
+    {
+        ui.Key(Keys.Enter);
+        for(int i=0;i<21;i++) ui.Tick(true);
+    }
+
+    static void Recruit(Storybook ui)
+    {
+        ui.Key(Keys.E);
+        for(int i=0;i<3;i++)
+        {
+            ui.Key(Keys.D1+i);
+            ui.Key(Keys.Enter);
+        }
+        ui.Key(Keys.Escape);
+    }
+
     public static int Run(string folder)
     {
         Directory.CreateDirectory(folder);
@@ -94,12 +111,35 @@ internal static class Walkthrough
             }
             Check(game.Team.Single(u=>u.Kind=="knight").Name=="玩家","剑盾士名称为玩家");
             Shot("inn");
+            Check(game.Team.Count==1 && game.Purse==45,"单人开局");
+            ui.Key(Keys.I); ui.Key(Keys.D4); ui.Key(Keys.Escape);
+            Click(640,360); Shot("roster");
+            Click(110,240); Shot("hire");
+            Check(ui.InnPage==InnPanel.Resume && game.Purse==45,"点酒保查看简历不扣款");
+            Click(320,695); Click(110,240); ui.Key(Keys.Enter);
+            Check(game.Team.Count==2 && game.Purse==35,"确认招募并防止重复扣款");
+            ui.Key(Keys.D2); ui.Key(Keys.Enter); ui.Key(Keys.D3); ui.Key(Keys.Enter);
+            ui.Key(Keys.Escape);
+            Check(game.Team.Count==4 && game.Purse==15,"全员入队");
+            Click(1340,50); Click(310,490); ui.Key(Keys.Escape);
+            Check(game.Purse==3 && game.Bottles==3,"药剂交易");
+            ui.Mouse=new(108,442); ui.Draw();
+            Check(ui.Hot,"木门悬停可交互");
+            Click(108,442);
+            for(int i=0;i<7;i++) ui.Tick(true);
+            Shot("opening");
+            ui.Key(Keys.Enter); Click(108,442);
+            for(int i=7;i<21;i++) ui.Tick(true);
+            Check(ui.InnPage==InnPanel.Outside && game.Trips==0,"开门到酒馆外");
+            Shot("outside");
+            Click(1048,562);
+            for(int i=0;i<21;i++) ui.Tick(true);
+            Check(ui.InnPage==InnPanel.None && game.Team.Count==4,"回酒馆保留队伍");
+            CrossDoor(ui);
             Click(817,538); Shot("formation");
             Click(636,544);
             Check(game.Team[0].Kind=="dragon","交换前排");
             Click(817,538); Click(636,544);
-            Click(1289,685);
-            Check(game.Purse==33 && game.Bottles==3,"药剂交易");
             Click(1120,743);
             Check(game.Scene==Scene.Map,"据点进入迷宫");
             Check(game.CampKits==1 && !game.Known(15),"入场获得扎营用品，远处房间尚未侦察");
@@ -206,14 +246,15 @@ internal static class Walkthrough
                 "携钟舌和完整战利品返回酒馆");
             Shot("home");
             ui.Key(Keys.Enter);
-            Check(game.Scene==Scene.Inn && game.Victories==1,"通关返回据点");
+            Check(game.Scene==Scene.Inn && game.Victories==1 && game.Team.Count==4,"通关返回据点");
+            CrossDoor(ui);
             ui.Key(Keys.Enter);
             Check(game.CampKits==1 && !game.HasKey && !game.HasClapper && !game.Known(15),
                 "再次出发重置补给、钥匙和侦察进度");
             Room(2); Room(0); Room(1);
             Click(1311,40); Shot("retreat"); ui.Key(Keys.Enter);
             Check(game.Scene==Scene.Home && game.Loot==10,"战中撤退");
-            ui.Key(Keys.Enter); ui.Key(Keys.Enter);
+            ui.Key(Keys.Enter); CrossDoor(ui); ui.Key(Keys.Enter);
             game.Team[0].Hp=1;
             Room(1);
             for(int turns=0;turns<120 && game.Scene==Scene.Fight;turns++)
@@ -227,7 +268,17 @@ internal static class Walkthrough
             Check(game.Scene==Scene.Defeat,"主角阵亡");
             Shot("defeat");
             ui.Key(Keys.Enter);
-            Check(ui.Run.Scene==Scene.Inn && ui.Run.Trips==0,"开启新局");
+            Check(ui.Run.Scene==Scene.Inn && ui.Run.Trips==0 && ui.Run.Team.Count==1 &&
+                ui.Run.Purse==45,"开启新局，清除雇佣记录");
+            ui.Key(Keys.B);
+            for(int i=0;i<3;i++) ui.Key(Keys.Enter);
+            ui.Key(Keys.Escape);
+            ui.Key(Keys.E); ui.Key(Keys.D1); ui.Key(Keys.Enter);
+            Check(ui.Run.Team.Count==1 && ui.Run.Purse==9,"金币不足不可雇佣");
+            ui.Key(Keys.Escape); ui.Key(Keys.Escape);
+            CrossDoor(ui); ui.Key(Keys.Enter);
+            Check(ui.Run.Scene==Scene.Map && ui.Run.Team.Count==1,"允许单人出发");
+            Shot("solo");
             VerifyActions(folder,Check);
             VerifyGear(folder,Check);
             return 0;
@@ -240,6 +291,7 @@ internal static class Walkthrough
         long now=0;
         using var ui=new Storybook(()=>now,seed:0);
         var game=ui.Run;
+        Recruit(ui);
         var first=game.Team[0];var second=game.Team[1];
         void Click(int x,int y) { ui.Click(new(x,y)); ui.Release(Keys.LButton); }
         void Shot(string name,int x=-1,int y=-1)
@@ -263,7 +315,7 @@ internal static class Walkthrough
         check(first.MaxHp==41 && first.Hp==41,"饰品二穿戴琥珀吊坠");
         Shot("charms",1090,453);
         ui.Key(Keys.I);
-        ui.Key(Keys.Enter);
+        CrossDoor(ui); ui.Key(Keys.Enter);
         var original=first.Slot(0); var peer=second.Slot(0);
         ui.Key(Keys.A);
         Move(9,Keys.D); ui.Key(Keys.E);
@@ -283,7 +335,7 @@ internal static class Walkthrough
         check(game.Scene==Scene.Inn && first.Slot(0)==original && second.Slot(0)==peer &&
             first.Slot(2).Temporary==null && game.AvailableGear().Any(g=>g.Name=="余烬之戒"),
             "回酒馆恢复出发配置，拾取装备入库");
-        ui.Key(Keys.Enter);ui.Key(Keys.W);Move(12,Keys.D);ui.Key(Keys.E);
+        CrossDoor(ui); ui.Key(Keys.Enter);ui.Key(Keys.W);Move(12,Keys.D);ui.Key(Keys.E);
         ui.Key(Keys.I);
         var acting=game.Fight!.Current;
         Shot("combat-stats");
@@ -297,7 +349,7 @@ internal static class Walkthrough
         long clock=0;
         using var ui=new Storybook(()=>clock,seed:0);
         var game=ui.Run;
-        ui.Key(Keys.Enter);
+        Recruit(ui); CrossDoor(ui); ui.Key(Keys.Enter);
         game.Walk(1);
         while(game.CanMove(1)) game.Advance();
         game.Interact();

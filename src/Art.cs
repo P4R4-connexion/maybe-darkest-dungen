@@ -24,17 +24,20 @@ internal sealed class Art : IDisposable
 
     public Art()
     {
-        foreach (var scene in new[]{"inn","cave","hall"})
+        foreach (var scene in new[]{"inn","taproom","cave","hall"})
         {
             using var source = Load(scene);
-            // Fit the full crescent and the doorstep above the inn's command strip.
-            int height = scene=="inn" ? 750 : 810;
-            int width = scene=="hall" ? 1620 : 1440;
+            const int height=810;
+            int width=scene switch {
+                "taproom"=>(int)Math.Ceiling((double)source.Width*height/source.Height),
+                "hall"=>1620, _=>1440
+            };
             var bg = images[scene] = Surface(width,height);
             using var g = Graphics.FromImage(bg);
             g.InterpolationMode = InterpolationMode.HighQualityBicubic;
             g.DrawImage(source,new Rectangle(0,0,width,height));
         }
+        images["keeper"]=Load("keeper");
         using var team = Load("party");
         using var foes = Load("foes");
         Sprite(team,"knight",   new(29,26,542,599),  new(145,59,323,323));

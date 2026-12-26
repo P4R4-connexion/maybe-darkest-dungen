@@ -16,7 +16,6 @@ internal sealed partial class Storybook : IDisposable
     readonly Func<long> clock;
     long Now => clock();
     bool confirm;
-    int swap = -1;
     int chosen;
     const string Kai = "KaiTi", Sans = "Microsoft YaHei", Book = "Georgia", Numbers = "Arial";
     static Color C(int rgb, int a=255) => Color.FromArgb(a,(rgb>>16)&255,(rgb>>8)&255,rgb&255);
@@ -263,7 +262,7 @@ internal sealed partial class Storybook : IDisposable
             case Scene.Inn: Inn(); break;
             case Scene.Map: case Scene.Event: Explore(); break;
             case Scene.Corridor: RoadScene(); break;
-            case Scene.Home: Inn(); Result(); break;
+            case Scene.Home: g.DrawImageUnscaled(art["inn"],0,0); Result(); break;
             case Scene.Fight: Combat(); break;
             default: Combat(); Result(); break;
         }
@@ -292,7 +291,7 @@ internal sealed partial class Storybook : IDisposable
         if(gearMember!=null)
         {
             if(key is Keys.I or Keys.Escape or Keys.RButton) gearMember=null;
-            if(key is >=Keys.D1 and <=Keys.D4) SelectMember(Run.Team[key-Keys.D1]);
+            if(key is >=Keys.D1 and <=Keys.D4 && key-Keys.D1<Run.Team.Count) SelectMember(Run.Team[key-Keys.D1]);
             return;
         }
         if (confirm)
@@ -302,18 +301,17 @@ internal sealed partial class Storybook : IDisposable
             return;
         }
         if(key==Keys.I && CanInspectGear) { OpenGear(); return; }
+        if (Run.Scene==Scene.Inn) { InnKey(key); return; }
         if ((Run.Scene is Scene.Corridor or Scene.Event or Scene.Map) && ExploreKey(key)) return;
         if (key == Keys.Escape)
         {
-            if (Run.Scene == Scene.Inn) swap=-1;
-            else if (Run.Scene == Scene.Map || (Run.Scene == Scene.Fight && Ready)) confirm = true;
+            if (Run.Scene == Scene.Map || (Run.Scene == Scene.Fight && Ready)) confirm = true;
             return;
         }
         if (key == Keys.Enter)
         {
             switch(Run.Scene)
             {
-                case Scene.Inn: Depart(); break;
                 case Scene.Defeat: case Scene.Home: case Scene.Spoils: CloseResult(); break;
             }
         }
@@ -335,7 +333,7 @@ internal sealed partial class Storybook : IDisposable
         if (Run.Scene==Scene.Home) Run.CheckIn();
         else if (Run.Scene==Scene.Defeat) Run=new();
         else Run.Continue();
-        swap=-1;
+        if(Run.Scene==Scene.Inn) EnterInn();
     }
 
     void Shade()

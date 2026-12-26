@@ -24,9 +24,28 @@ internal sealed partial class Expedition
     public Expedition(int? seed=null)
     {
         battleSeed=seed??Random.Shared.Next();
-        foreach(var u in Team)
-            for(int slot=0;slot<4;slot++)
-                if(u.Slot(slot).Item is { } piece) locker.Add(piece);
+        var cast=Unit.Party();
+        Team=[cast[0]];
+        Companions=cast[1..].AsReadOnly();
+        RegisterGear(Team[0]);
+    }
+
+    void RegisterGear(Unit member)
+    {
+        for(int slot=0;slot<4;slot++)
+            if(member.Slot(slot).Item is { } piece) locker.Add(piece);
+    }
+
+    public const int HirePrice=10;
+    public IReadOnlyList<Unit> Companions { get; }
+    public bool Hire(Unit member)
+    {
+        if(Scene!=Scene.Inn || Purse<HirePrice || !Companions.Contains(member) || Team.Contains(member))
+            return false;
+        Purse-=HirePrice;
+        Team.Add(member);
+        RegisterGear(member);
+        return true;
     }
     // Grid coordinates are independent of the minimap and expanded view sizes.
     public static readonly Room[] Rooms =
@@ -69,7 +88,7 @@ internal sealed partial class Expedition
     };
 
     public Scene Scene { get; private set; }
-    public List<Unit> Team { get; } = Unit.Party();
+    public List<Unit> Team { get; }
     public Battle? Fight { get; private set; }
     public int Here { get; private set; }
     public Room Place => Rooms[Here];

@@ -3,7 +3,7 @@ using Bellfall;
 var catalog = Unit.Party().SelectMany(u => SkillBook.For(u.Kind)).Distinct().ToDictionary(s => s.Id);
 var actions = new HashSet<string>();
 var suites = new (string Name, Action Run)[] {
-    ("Catalog", Catalog), ("Formation", Formation), ("Combos", Combos), ("Support", Support), ("Retreat", Retreat),
+    ("Hiring", Hiring), ("Catalog", Catalog), ("Formation", Formation), ("Combos", Combos), ("Support", Support), ("Retreat", Retreat),
     ("Floor plan", FloorPlan), ("Turn back", TurnBack), ("Camping", Camping), ("Upper path", UpperPath), ("Lower path", LowerPath),
     ("Side passage", SidePassage), ("Defeat", Defeat), ("Corridor turns", CorridorTurns),
     ("Hit chances", HitChances), ("Dodge effects", DodgeEffects), ("Mixed area hits", AreaHits),
@@ -18,6 +18,29 @@ foreach (var (name, run) in suites)
 }
 Check(actions.Count == 18 && actions.SetEquals(catalog.Keys), $"Expected 18 actions, exercised {actions.Count}");
 Console.WriteLine($"PASS {suites.Length} scenarios, {actions.Count} distinct actions");
+
+static Expedition FullParty()
+{
+    var e=new Expedition(0);
+    foreach(var u in e.Companions) Check(e.Hire(u),"Recruit full team");
+    return e;
+}
+
+static void Hiring()
+{
+    var e=new Expedition(0);
+    var mate=e.Companions[0];
+    Check(e.Team.Count==1 && e.Purse==45 && !e.AvailableGear().Contains(mate.Slot(0).Item!),"Solo start and locked gear");
+    Check(e.Hire(mate) && !e.Hire(mate) && e.Purse==35,"Hire once");
+    e.Depart();
+    Check(!e.Hire(e.Companions[1]),"No hire in dungeon");
+    e.Retreat(); e.CheckIn();
+    Check(e.Team.Count==2 && e.Team.Contains(mate) && e.Purse==35,"Persistent party");
+    var solo=new Expedition(0);
+    for (int i=0;i<5;i++) solo.Buy();
+    Check(solo.Bottles==Expedition.PackSize && solo.Purse==45-3*Expedition.Price,"Purchase limit");
+    Check(!solo.Hire(solo.Companions[1]) && solo.Purse==9,"Insufficient funds");
+}
 
 static void Check(bool condition, string label)
 {
@@ -208,17 +231,17 @@ void Support()
 
 void Retreat()
 {
-    var e = new Expedition(0);
+    var e = FullParty();
     e.Swap(1, 3);
     Check(e.Team[1].Kind == "priest", "Inn swap");
     for (int i = 0; i < 5; i++) e.Buy();
-    Check(e.Bottles == Expedition.PackSize && e.Purse == 45 - 3 * Expedition.Price, "Purchase limit");
+    Check(e.Bottles == 3 && e.Purse == 3, "Purchase within remaining budget");
     e.Depart();
     e.Swap(1, 3);
     e.Walk(11);
     Check(e.Scene == Scene.Map && e.Here == 0 && e.Team[1].Kind == "priest" && e.Known(1) && !e.Known(5), "Map restrictions");
     Walk(e, 2, 0, 2);
-    Check(e.Loot == 20 && e.Bottles == Expedition.PackSize, "No repeat cache");
+    Check(e.Loot == 20 && e.Bottles == 4, "No repeat cache");
     int purse = e.Purse;
     e.Retreat();
     Check(e.Scene == Scene.Home && e.Purse == purse + 20, "Map retreat banks loot");
@@ -340,7 +363,7 @@ static void TurnBack()
 
 static void CorridorTurns()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     e.Depart();
     e.Team[1].Hp-=8; e.Team[2].Hp=0;
     e.Walk(2);
@@ -372,7 +395,7 @@ static void CorridorTurns()
 
 static void Camping()
 {
-    var e = new Expedition(0);
+    var e = FullParty();
     e.Depart();
     e.Camp();
     Check(!e.CanCamp && e.CampKits == 1, "Full health blocks camping");
@@ -427,7 +450,7 @@ void ClearRoom(Expedition e, int room)
 
 void UpperPath()
 {
-    var e = new Expedition(0);
+    var e = FullParty();
     e.Depart();
     ClearRoom(e, 1);
     int hp = e.Team[0].MaxHp - 12;
@@ -445,7 +468,7 @@ void UpperPath()
     Walk(e, 9);
     Event(e, 12);
     ClearRoom(e, 11);
-    Check(e.Scene == Scene.Home && e.Victories == 1 && e.Wins == 3 && e.Purse == 45 + 14 + 22 + 40 + 60, "Boss reward");
+    Check(e.Scene == Scene.Home && e.Victories == 1 && e.Wins == 3 && e.Purse == 15 + 14 + 22 + 40 + 60, "Boss reward");
     e.CheckIn();
     e.Depart();
     Check(e.Trips == 2 && !e.HasKey && !e.Known(5) && e.Visited.SetEquals([0]) && e.Wins == 0 && e.Victories == 1, "Fresh trip");
@@ -454,7 +477,7 @@ void UpperPath()
 
 void LowerPath()
 {
-    var e = new Expedition(0);
+    var e = FullParty();
     e.Depart();
     e.Drink(e.Team[0]);
     Walk(e, 2);
@@ -494,7 +517,7 @@ void LowerPath()
 
 void SidePassage()
 {
-    var e = new Expedition(0);
+    var e = FullParty();
     e.Depart();
     Event(e, 4, 1);
     ClearRoom(e, 14);
@@ -506,7 +529,7 @@ void SidePassage()
 
 void Defeat()
 {
-    var e = new Expedition(0);
+    var e = FullParty();
     e.Depart();
     Walk(e, 2);
     e.Team[0].Hp = 1;
@@ -519,12 +542,12 @@ void Defeat()
     Check(e.Team.Skip(1).All(u => u.Alive), "Player died while allies survived");
     e.Retreat();
     e.Resolve();
-    Check(b.Lost && b.Current == null && e.Scene == Scene.Defeat && e.Loot == 0 && e.Purse == 45, "Death ends run");
+    Check(b.Lost && b.Current == null && e.Scene == Scene.Defeat && e.Loot == 0 && e.Purse == 15, "Death ends run");
 }
 
 static void AllRoads()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     e.Depart();
     // Isolate movement from encounters. Traverse the actual graph, visiting
     // each physical link twice, once from each end, even around loops.
@@ -568,7 +591,7 @@ static void AllRoads()
 
 static void GearConservation()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     var random=new Random(914);
     Gear[] All()=>e.AvailableGear().Concat(e.Team.SelectMany(u=>Enumerable.Range(0,4).Select(i=>u.Slot(i).Item).OfType<Gear>())).ToArray();
     for(int trip=0;trip<12;trip++)
@@ -607,7 +630,7 @@ static void GearConservation()
 
 static void Equipment()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     var hero=e.Team[0]; var mate=e.Team[1];
     var stock=e.AvailableGear().ToArray();
     var sword=stock.Single(i=>i.Name=="破阵重刃");
@@ -636,7 +659,7 @@ static void Equipment()
 
 void TemporaryGear()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     var p=e.Team; Unit a=p[0],b=p[1];
     var home=e.AvailableGear().First();
     var saved=p.SelectMany(u=>Enumerable.Range(0,4).Select(u.Slot)).ToArray();
@@ -674,7 +697,7 @@ void TemporaryGear()
 
 void DamageAndCrit()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     var hero=e.Team[0];
     e.Equip(hero,0,e.AvailableGear().First());
     var f=new Battle(e.Team,3,new FixedRandom(0));
@@ -724,7 +747,7 @@ void Resistances()
 
 static void WoundTurns()
 {
-    var e=new Expedition(0);
+    var e=FullParty();
     e.Depart(); e.Walk(1);
     Unit u=e.Team[1];
     u.Poison=3; u.Bleed=2;
